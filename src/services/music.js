@@ -1,0 +1,262 @@
+const { ChannelType: channel_type, MessageFlags: message_flags, PermissionFlagsBits: permissions } = require("discord.js");
+const { formatDuration: format_duration } = require("distube");
+const {
+  get_loop_name,
+  format_track,
+  create_now_playing_embed,
+  create_queue_embed,
+  create_status_embed,
+  is_current_panel,
+  refresh_music_panel,
+  request_music_refresh
+} = require("./music_panel");
+const { get_translator } = require("./i18n");
+const { log_error } = require("./errors");
+
+const pending_plays = new Set();
+const stopping_queues = new WeakMap();
+const youtube_hosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"]);
+const music_errors = new Map([
+  ["NO_RESULT", ["No playable results found on YouTube. Try another search or a video link.", "Tidak ada hasil YouTube yang dapat diputar. Coba pencarian atau tautan lain."]],
+  ["NOT_SUPPORTED_URL", ["Use a YouTube video or playlist link.", "Gunakan tautan video atau daftar putar YouTube."]],
+  ["UNAVAILABLE_VIDEO", ["That video is unavailable. Try a different track.", "Video itu tidak tersedia. Coba lagu lain."]],
+  ["NON_NSFW", ["That track is age-restricted and can't be played from this channel.", "Lagu ini memiliki batasan usia dan tidak dapat diputar di kanal ini."]],
+  ["EMPTY_PLAYLIST", ["There are no playable tracks in that playlist.", "Tidak ada lagu yang dapat diputar dalam daftar putar tersebut."]],
+  ["FFMPEG_NOT_INSTALLED", ["FFmpeg is missing on the bot host. Let a moderator know.", "FFmpeg tidak tersedia di host bot. Beri tahu moderator."]],
+  ["VOICE_FULL", ["That voice channel is full.", "Kanal suara tersebut penuh."]],
+  ["VOICE_CONNECT_FAILED", ["I couldn't connect to voice. Try again in a moment.", "Saya tidak dapat terhubung ke kanal suara. Coba lagi sebentar."]],
+  ["VOICE_MISSING_PERMS", ["I don't have permission to join that voice channel.", "Saya tidak memiliki izin untuk masuk ke kanal suara itu."]],
+  ["NO_PREVIOUS", ["There isn't a previous track in this session yet.", "Belum ada lagu sebelumnya dalam sesi ini."]],
+  ["NO_UP_NEXT", ["There isn't another track queued. Use `/music stop` to end the session.", "Tidak ada lagu berikutnya. Gunakan `/music stop` untuk mengakhiri sesi."]],
+  ["PAUSED", ["Playback is already paused.", "Pemutaran sudah dijeda."]],
+  ["RESUMED", ["Playback is already running.", "Pemutaran sudah berjalan."]]
+]);
+
+function normalize_music_query(query) {
+  const cleaned = query.trim().replace(/^<([^<>]+)>$/, "$1");
+  if (!cleaned || cleaned.length > 500) return null;
+
+  let input = cleaned;
+  if (/^(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be)\//i.test(input)) input = `https://${input}`;
+  if (input.startsWith("//")) input = `https:${input}`;
+
+  const url = URL.parse(input);
+  if (url?.protocol !== "https:" && url?.protocol !== "http:") {
+    return /^(?:https?:|file:|[a-z][a-z\d+.-]*:\/\/)/i.test(input) ? null : cleaned;
+  }
+  if (!youtube_hosts.has(url.hostname) || url.username || url.password || url.port) return null;
+
+  const [, route, path_id] = url.pathname.split("/");
+  const video_id = url.hostname === "youtu.be" ? route
+    : route === "watch" ? url.searchParams.get("v")
+      : ["shorts", "live", "embed"].includes(route) ? path_id : null;
+
+  if (video_id && /^[\w-]{11}$/.test(video_id)) return `https://www.youtube.com/watch?v=${video_id}`;
+
+  const playlist_id = url.searchParams.get("list");
+  if (["playlist", "watch"].includes(route) && playlist_id && /^(?!RD(?!CLAK5uy_))(?!UC[\w-]{22}$)[\w-]{12,64}$/.test(playlist_id)) {
+    return `https://www.youtube.com/playlist?list=${playlist_id}`;
+  }
+  return null;
+}
+
+function get_member(source) {
+  const user = source.user ?? source.author;
+  return source.guild.members.cache.get(user.id) ?? source.member;
+}
+
+function get_queue_voice_id(guild, queue) {
+  return guild.members.me?.voice?.channelId ?? queue?.voice?.channelId;
+}
+
+function leave_if_idle(distube, guild_id) {
+  if (pending_plays.has(guild_id) || distube.getQueue(guild_id)) return;
+
+  try {
+    distube.voices.leave(guild_id);
+  } catch (error) {
+    log_error("could not leave an idle voice channel", error);
+  }
+}
+
+function stop_music_queue(queue) {
+  if (queue.stopped) return Promise.resolve();
+
+  if (!stopping_queues.has(queue)) {
+    stopping_queues.set(queue, queue.stop().finally(() => stopping_queues.delete(queue)));
+  }
+  return stopping_queues.get(queue);
+}
+
+function explain_music_error(error, t, fallback) {
+  const message = music_errors.get(error.code);
+  if (message) return t(...message);
+
+  log_error("music request failed", error);
+  return fallback;
+}
+
+async function play_track(source, query, station) {
+  const { client, guild, channel } = source;
+  const t = get_translator(source);
+  const distube = client.distube;
+  const member = get_member(source);
+  const voice_channel = member?.voice?.channel;
+
+  if (!voice_channel || voice_channel.type !== channel_type.GuildVoice) {
+    return t("Join a voice channel (not a Stage channel) to play music.", "Masuk ke kanal suara (bukan Stage) untuk memutar musik.");
+  }
+
+  const guild_id = guild.id;
+  const voice_id = get_queue_voice_id(guild, distube.getQueue(guild_id));
+  if (voice_id && voice_id !== voice_channel.id) return t("Join my voice channel to add a track.", "Masuk ke kanal suara saya untuk menambahkan lagu.");
+  if ((!voice_id && !voice_channel.joinable) || !voice_channel.speakable) {
+    return t("I can't join or speak in that voice channel. Check my Connect and Speak permissions and whether the channel is full.",
+      "Saya tidak dapat masuk atau berbicara di kanal itu. Periksa izin Hubungkan dan Bicara serta kapasitas kanal.");
+  }
+
+  const track_query = normalize_music_query(query);
+  if (!track_query) return t("Enter a song name or a supported YouTube video or playlist link.", "Masukkan nama lagu atau tautan video atau daftar putar YouTube.");
+  if (pending_plays.has(guild_id)) return t("I'm loading another track for this server. Try again in a moment.", "Saya sedang memuat lagu lain untuk server ini. Coba lagi sebentar.");
+
+  const metadata = { station };
+  pending_plays.add(guild_id);
+  try {
+    await distube.play(voice_channel, track_query, {
+      textChannel: channel?.isSendable() ? channel : undefined,
+      member,
+      metadata
+    });
+
+    const queue = distube.getQueue(guild_id);
+    if (!queue?.songs.length) return t("I couldn't start that track. Try another YouTube link or search.", "Saya tidak dapat memutar lagu itu. Coba tautan atau pencarian YouTube lain.");
+    if (!voice_channel.members.some(listener => !listener.user.bot)) {
+      await stop_music_queue(queue);
+      return t("The voice channel emptied before the track could start.", "Kanal suara sudah kosong sebelum lagu mulai diputar.");
+    }
+
+    const added = queue.songs.filter(song => song.metadata === metadata);
+    if (!added.length) return t("I couldn't confirm that track was queued. Check `/music queue` or try another track.",
+      "Saya tidak dapat memastikan lagu itu masuk antrean. Periksa `/music queue` atau coba lagu lain.");
+    const track = format_track(added[0], t);
+    if (station) return `📻 Night Shift Radio: **${station}** · ${track}`;
+    return added.length === 1 ? t(`🎵 Added ${track}.`, `🎵 ${track} ditambahkan.`)
+      : t(`🎵 Added ${added.length} tracks from the playlist.`, `🎵 ${added.length} lagu dari daftar putar ditambahkan.`);
+  } catch (error) {
+    return explain_music_error(error, t, t("I couldn't load that track from YouTube. Try a different link or search.",
+      "Saya tidak dapat memuat lagu dari YouTube. Coba tautan atau pencarian lain."));
+  } finally {
+    pending_plays.delete(guild_id);
+    leave_if_idle(distube, guild_id);
+  }
+}
+
+async function play_interaction(interaction, query, station) {
+  await interaction.deferReply({ flags: message_flags.Ephemeral });
+  return interaction.editReply(await play_track(interaction, query, station));
+}
+
+async function run_music_action(source, action, value, panel_id) {
+  const { client, guild } = source;
+  const t = get_translator(source);
+  const queue = client.distube.getQueue(guild.id);
+  if (panel_id && (!queue || !is_current_panel(queue, panel_id))) {
+    return t("That panel belongs to a finished session. Use `/music now_playing` to see the current track.",
+      "Sesi untuk panel itu sudah selesai. Gunakan `/music now_playing` untuk melihat lagu saat ini.");
+  }
+  if (!queue?.songs.length || queue.stopped) return t("Nothing is playing right now. Try `/play`.", "Tidak ada lagu yang diputar. Coba `/play`.");
+
+  const member = get_member(source);
+  const voice_id = get_queue_voice_id(guild, queue);
+  const in_voice = voice_id && member?.voice?.channelId === voice_id;
+
+  if (["queue", "now_playing", "status", "refresh_panel"].includes(action)) {
+    const user = source.user ?? source.author;
+    if (!in_voice && !queue.voice.channel?.permissionsFor(user)?.has(permissions.ViewChannel)) {
+      return t("Join my voice channel to see what's playing.", "Masuk ke kanal suara saya untuk melihat lagu yang diputar.");
+    }
+
+    if (action === "refresh_panel") return request_music_refresh(queue, Date.now(), t);
+    if (action === "queue") return { embeds: [create_queue_embed(queue, value, client)] };
+    if (action === "status") return { embeds: [create_status_embed(queue, client)] };
+    return { embeds: [create_now_playing_embed(queue, client)] };
+  }
+  if (!in_voice) return t("Join my voice channel to control playback.", "Masuk ke kanal suara saya untuk mengontrol pemutaran.");
+
+  try {
+    if (["skip", "previous", "jump"].includes(action)) {
+      let song;
+      if (action === "jump") {
+        if (!Number.isInteger(value) || value < 1 || value >= queue.songs.length) {
+          return t("Pick an upcoming track number from `/music queue`.", "Pilih nomor lagu berikutnya dari `/music queue`.");
+        }
+        song = await queue.jump(value);
+      } else if (action === "previous") {
+        if (!queue.previousSongs.length) return t("There isn't a previous track in this session yet.", "Belum ada lagu sebelumnya dalam sesi ini.");
+        song = await queue.previous();
+      } else {
+        song = await queue.skip();
+      }
+      if (queue.paused && !queue.stopped) await queue.resume();
+      const track = format_track(song, t);
+      return action === "previous" ? t(`⏮️ Back to ${track}.`, `⏮️ Kembali ke ${track}.`) : t(`⏭️ Skipped to ${track}.`, `⏭️ Melompat ke ${track}.`);
+    }
+    if (action === "stop") {
+      await stop_music_queue(queue);
+      return t("⏹️ Stopped playback and cleared the queue.", "⏹️ Pemutaran dihentikan dan antrean dikosongkan.");
+    }
+
+    const playback_action = action === "toggle_pause" ? (queue.paused ? "resume" : "pause") : action;
+    let response;
+
+    if (playback_action === "pause") {
+      await queue.pause();
+      response = t("⏸️ Paused playback.", "⏸️ Pemutaran dijeda.");
+    } else if (playback_action === "resume") {
+      await queue.resume();
+      response = t("▶️ Resumed playback.", "▶️ Pemutaran dilanjutkan.");
+    } else if (playback_action === "shuffle") {
+      if (queue.songs.length < 3) return t("Queue at least two upcoming tracks to shuffle them.", "Tambahkan minimal dua lagu berikutnya untuk mengacak urutannya.");
+      await queue.shuffle();
+      response = t("🔀 Shuffled the upcoming tracks.", "🔀 Urutan lagu berikutnya diacak.");
+    } else if (playback_action === "volume") {
+      queue.setVolume(value);
+      response = t(`🔊 Volume set to **${queue.volume}%**.`, `🔊 Volume diatur ke **${queue.volume}%**.`);
+    } else if (playback_action === "loop") {
+      if (queue.repeatMode !== value) queue.setRepeatMode(value);
+      response = `🔁 ${t("Loop", "Ulangi")}: **${get_loop_name(t, queue.repeatMode)}**.`;
+    } else if (playback_action === "seek") {
+      const song = queue.songs[0];
+      if (song.isLive || !song.duration) return t("This stream does not support seeking.", "Posisi pemutaran siaran ini tidak dapat diubah.");
+      if (!Number.isInteger(value) || value < 0 || value >= song.duration) {
+        return t(`Choose a time from 0 seconds to just before ${song.formattedDuration}.`, `Pilih posisi dari 0 detik hingga sebelum ${song.formattedDuration}.`);
+      }
+      await queue.seek(value);
+      if (queue.songs[0] !== song) return t("The track ended or failed while seeking.", "Lagu berakhir atau gagal saat mengubah posisi.");
+      response = t(`⏩ Moved to **${format_duration(value)}**.`, `⏩ Melompat ke **${format_duration(value)}**.`);
+    } else {
+      return t("Unknown music control.", "Kontrol musik tidak dikenal.");
+    }
+
+    void refresh_music_panel(queue);
+    return response;
+  } catch (error) {
+    return explain_music_error(error, t, t("I couldn't change playback. Try again in a moment.", "Saya tidak dapat mengubah pemutaran. Coba lagi sebentar."));
+  }
+}
+
+async function execute_music_interaction(interaction, action, value, panel_id) {
+  await interaction.deferReply({ flags: message_flags.Ephemeral });
+  return interaction.editReply(await run_music_action(interaction, action, value, panel_id));
+}
+
+module.exports = {
+  normalize_music_query,
+  get_queue_voice_id,
+  leave_if_idle,
+  stop_music_queue,
+  play_track,
+  play_interaction,
+  run_music_action,
+  execute_music_interaction
+};

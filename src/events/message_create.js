@@ -1,0 +1,34 @@
+const { Events: discord_events } = require("discord.js");
+const { play_track, run_music_action } = require("../services/music");
+const { get_translator } = require("../services/i18n");
+const { is_groq_chat_channel } = require("../handlers/groq_chat_handler");
+
+const command_prefix = "S!";
+
+module.exports = {
+  name: discord_events.MessageCreate,
+
+  async execute(message) {
+    if (!message.inGuild() || message.author.bot || message.system || message.webhookId) return;
+
+    if (message.content.startsWith(command_prefix)) {
+      const [command_name, ...args] = message.content.slice(command_prefix.length).trim().split(/\s+/);
+      if (command_name.toLowerCase() === "play") return message.reply(await play_track(message, args.join(" ")));
+      if (command_name.toLowerCase() === "skip") return message.reply(await run_music_action(message, "skip"));
+      return;
+    }
+
+    if (is_groq_chat_channel(message)) return message.client.groq_chat?.handle_message(message);
+    if (!message.content.trim()) return;
+
+    const { guildId: guild_id, author, client } = message;
+    const result = client.store.award_xp(guild_id, author.id);
+    if (!result?.leveled_up) return;
+    const t = get_translator(message);
+
+    return message.reply({
+      content: t(`✨ <@${author.id}> reached **Level ${result.level}** in Afterhours!`, `✨ <@${author.id}> mencapai **Level ${result.level}** di Afterhours!`),
+      allowedMentions: { parse: [], users: [author.id], repliedUser: false }
+    });
+  }
+};

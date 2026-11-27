@@ -1,0 +1,45 @@
+const { SlashCommandBuilder: slash_command_builder } = require("discord.js");
+const { RepeatMode: repeat_mode } = require("distube");
+const { execute_music_interaction } = require("../../services/music");
+
+module.exports = {
+  data: new slash_command_builder()
+    .setName("music")
+    .setDescription("See the queue and control playback")
+    .addSubcommand(command => command.setName("queue").setDescription("See what is playing and what is up next")
+      .addIntegerOption(option => option.setName("page").setDescription("Queue page number").setMinValue(1)))
+    .addSubcommand(command => command.setName("now_playing").setDescription("See details about the current track"))
+    .addSubcommand(command => command.setName("status").setDescription("See voice latency, playback state and audio frame drops"))
+    .addSubcommand(command => command.setName("pause").setDescription("Pause playback"))
+    .addSubcommand(command => command.setName("resume").setDescription("Resume playback"))
+    .addSubcommand(command => command.setName("previous").setDescription("Go back to the previous track"))
+    .addSubcommand(command => command.setName("shuffle").setDescription("Shuffle the upcoming tracks"))
+    .addSubcommand(command => command.setName("stop").setDescription("Clear the queue and disconnect from voice"))
+    .addSubcommand(command => command.setName("seek").setDescription("Jump to a time in the current track")
+      .addIntegerOption(option => option.setName("seconds").setDescription("Seconds from the start (0 to restart)").setMinValue(0).setRequired(true)))
+    .addSubcommand(command => command.setName("jump").setDescription("Skip to a numbered track in the queue")
+      .addIntegerOption(option => option.setName("position").setDescription("Upcoming track number from /music queue").setMinValue(1).setRequired(true)))
+    .addSubcommand(command => command
+      .setName("volume").setDescription("Set playback volume")
+      .addIntegerOption(option => option
+        .setName("percent").setDescription("Playback volume from 1 to 100").setMinValue(1).setMaxValue(100).setRequired(true)))
+    .addSubcommand(command => command
+      .setName("loop").setDescription("Repeat the current track or the whole queue")
+      .addIntegerOption(option => option
+        .setName("mode").setDescription("What to repeat").setRequired(true)
+        .addChoices(
+          { name: "Off", value: repeat_mode.DISABLED },
+          { name: "Track", value: repeat_mode.SONG },
+          { name: "Queue", value: repeat_mode.QUEUE }
+        ))),
+
+  async execute(interaction) {
+    const action = interaction.options.getSubcommand();
+    if (action === "queue") return execute_music_interaction(interaction, action, interaction.options.getInteger("page"));
+    if (action === "jump") return execute_music_interaction(interaction, action, interaction.options.getInteger("position", true));
+    if (action === "seek") return execute_music_interaction(interaction, action, interaction.options.getInteger("seconds", true));
+    if (action === "volume") return execute_music_interaction(interaction, action, interaction.options.getInteger("percent", true));
+    if (action === "loop") return execute_music_interaction(interaction, action, interaction.options.getInteger("mode", true));
+    return execute_music_interaction(interaction, action);
+  }
+};

@@ -1,0 +1,23 @@
+{
+  "name": "afterhours",
+  "version": "1.0.0",
+  "description": "a chill discord hangout",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "dependencies": {
+    "@discordjs/opus": "^0.11.0",
+    "@distube/youtube": "^1.1.0",
+    "discord.js": "^14.28.1",
+    "distube": "^5.2.3",
+    "dotenv": "^16.0.0"
+  },
+  "allowScripts": {
+    "@discordjs/opus@0.11.0": true
+  }
+}
