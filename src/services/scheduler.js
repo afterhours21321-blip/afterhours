@@ -5,6 +5,7 @@ const { get_translator } = require("./i18n");
 const { log_error, get_error_code } = require("./errors");
 const { sync_order } = require("./orders");
 const { checkout_window_ms } = require("./midtrans");
+const { announce_release } = require("./releases");
 
 async function announce(guild, now) {
   const { store } = guild.client,
@@ -50,6 +51,7 @@ async function announce(guild, now) {
 }
 function start_scheduler(client) {
   let busy = false;
+  const retry_release = new Map();
   async function tick() {
     if (busy || !client.isReady()) return;
     busy = true;
@@ -57,7 +59,15 @@ function start_scheduler(client) {
       const now = Date.now();
       client.store.prune_ephemeral(now);
       client.store.purge_transcripts(now);
-      for (const guild of client.guilds.cache.values()) if (guild.available) await announce(guild, now);
+      for (const guild of client.guilds.cache.values()) if (guild.available) {
+        try {
+          if (now >= (retry_release.get(guild.id) ?? 0)) await announce_release(guild, now);
+        } catch (error) {
+          retry_release.set(guild.id, now + 300000);
+          log_error("release announcement", error);
+        }
+        try { await announce(guild, now); } catch (error) { log_error("guild calendar", error); }
+      }
       if (client.payments)
         for (const order of client.store.stale_reservations(
           client.payments.guild_id,

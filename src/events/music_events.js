@@ -3,9 +3,11 @@ const { refresh_music_panel } = require("../services/music_panel");
 const { leave_if_idle } = require("../services/music");
 const { get_translator } = require("../services/i18n");
 const { log_error } = require("../services/errors");
+const health = require("../services/playback_health");
 
 function register_music_events(distube) {
   const voice_hooks = new WeakMap();
+  const public_notices = new WeakMap();
 
   distube.on(music_events.INIT_QUEUE, queue => {
     const { audioPlayer: audio_player, connection } = queue.voice;
@@ -29,25 +31,33 @@ function register_music_events(distube) {
     });
   });
 
-  distube.on(music_events.PLAY_SONG, refresh_music_panel);
+  distube.on(music_events.PLAY_SONG, queue => {
+    for (const plugin of distube.plugins ?? []) plugin.source?.release_guild?.(queue.id, queue.songs[0]);
+    return refresh_music_panel(queue);
+  });
   distube.on(music_events.ADD_SONG, refresh_music_panel);
   distube.on(music_events.ADD_LIST, refresh_music_panel);
+  distube.on(music_events.FINISH_SONG, (_queue, song) => song?.plugin?.source?.release?.(song));
 
   distube.on(music_events.DELETE_QUEUE, queue => {
+    for (const plugin of distube.plugins ?? []) plugin.source?.release_guild?.(queue.id);
     voice_hooks.get(queue)?.();
     voice_hooks.delete(queue);
     void refresh_music_panel(queue);
     queueMicrotask(() => leave_if_idle(distube, queue.id));
   });
 
-  distube.on(music_events.ERROR, async (error, queue) => {
-    log_error("distube playback", error);
-    if (!queue?.textChannel?.isSendable()) return;
+  distube.on(music_events.ERROR, async (error, queue, song) => {
+    if (!queue) return log_error("distube playback", error);
+    const { failure, handled, underlying } = health.event_failure(queue, song, error);
+    song?.plugin?.source?.release?.(song);
+    log_error(`distube playback [${failure.kind}]`, underlying);
+    if (handled || !queue.textChannel?.isSendable() || Date.now()-(public_notices.get(queue) ?? 0) < 15000) return;
+    public_notices.set(queue, Date.now());
 
     try {
       const t = get_translator(queue.textChannel);
-      await queue.textChannel.send(t("I couldn't keep that YouTube stream running. Try a different track, or check `/music status` if the queue is still playing.",
-        "Siaran YouTube terputus. Coba lagu lain, atau periksa `/music status` jika antrean masih berjalan."));
+      await queue.textChannel.send(`${t(...health.advice[failure.kind])}  ·  \`/music status\``);
     } catch (send_error) {
       log_error("could not send playback error", send_error);
     }

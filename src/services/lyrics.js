@@ -1,4 +1,3 @@
-// These are the historical words, not lyrics transcribed from modern recordings.
 const traditional = {
   "twinkle twinkle little star": {
     artist: "Jane Taylor (1806)",

@@ -3,8 +3,6 @@ const { get_translator } = require("./i18n");
 const { reply_private } = require("./replies");
 const { private_flags } = require("./command_tools");
 
-// Change only Connect; unlock merges those bits back into the current overwrites.
-// In particular, unlocking a members-only hub must never grant @everyone access.
 function plan_lock(channel, room, restore) {
   const entries = new Map(
     [...channel.permissionOverwrites.cache.values()].map(o => [
@@ -75,7 +73,6 @@ async function manage_access(i, action, channel, room) {
       return reply_private(i, t("Afterhours needs Manage Roles in this lounge to change access.",
         "Afterhours perlu izin Kelola Peran di lounge ini untuk mengubah akses."));
     }
-    // Confirm and transfer ownership before allowing the claimant to change any Discord overwrites.
     if (action === "claim" && (!channel.members.has(i.user.id) || channel.members.has(room.owner_id)
       || !s.claim_lounge(channel.id, i.guild.id, room.owner_id, i.user.id))) {
       return reply_private(i, t("Room ownership changed; try again.", "Kepemilikan kanal berubah; coba lagi."));
@@ -83,7 +80,6 @@ async function manage_access(i, action, channel, room) {
     if (edit_access) {
       const locking = action === "lock",
         plan = plan_lock(channel, room, !locking);
-      // Persist the recovery information before sending the Discord edit.
       if (locking) s.set_lounge_lock(channel.id, plan.snapshot);
       try {
         await channel.permissionOverwrites.set(plan.overwrites, `Afterhours lounge ${action}`);

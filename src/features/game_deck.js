@@ -1,4 +1,3 @@
-// First option is correct in the deck; the panel shuffles options for every round.
 const trivia = {
   music: [
     [["How many keys are on a standard piano?", "Berapa jumlah tuts piano standar?"], "88", "76", "92", "84"],

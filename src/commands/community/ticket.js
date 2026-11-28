@@ -1,5 +1,7 @@
 const { ChannelType: channel_type, PermissionFlagsBits: permissions, SlashCommandBuilder: slash_command_builder } = require("discord.js");
-const { can_manage_category, create_ticket_panel, open_ticket, close_ticket } = require("../../services/tickets");
+const { can_manage_category, ticket_config, ensure_ticket_category, post_ticket_panel, open_ticket, close_ticket } = require("../../services/tickets");
+const { resolve_resource } = require("../../services/guild_resources");
+const { private_flags } = require("../../services/command_tools");
 const { get_translator } = require("../../services/i18n");
 const { reply_private } = require("../../services/replies");
 
@@ -7,8 +9,9 @@ module.exports = require("../../services/command_tools").extend_command({
   data: new slash_command_builder().setName("ticket").setDescription("Open or set up private support tickets")
     .addSubcommand(command => command.setName("setup").setDescription("Configure the ticket category and staff role (Manage Server)")
       .addChannelOption(option => option.setName("category").setDescription("Where private ticket channels are created")
-        .addChannelTypes(channel_type.GuildCategory).setRequired(true))
-      .addRoleOption(option => option.setName("staff_role").setDescription("Role allowed to read and close support tickets").setRequired(true)))
+        .addChannelTypes(channel_type.GuildCategory))
+      .addRoleOption(option => option.setName("staff_role").setDescription("Support role (first setup defaults to administrators only)")))
+    .addSubcommand(command => command.setName("diagnose").setDescription("Check ticket setup, role, permissions and category capacity (Manage Server)"))
     .addSubcommand(command => command.setName("panel").setDescription("Post the ticket button in this channel (Manage Server)"))
     .addSubcommand(command => command.setName("disable").setDescription("Stop new tickets without deleting existing ones (Manage Server)"))
     .addSubcommand(command => command.setName("open").setDescription("Open a private support ticket")
@@ -26,30 +29,35 @@ module.exports = require("../../services/command_tools").extend_command({
     }
 
     if (action === "disable") {
-      client.store.set_settings(guild.id, { ticket_category_id: null, ticket_staff_role_id: null });
+      client.store.set_settings(guild.id, { ticket_category_id: null, ticket_staff_role_id: null, tickets_disabled: 1 });
       return reply_private(interaction, t("New tickets are disabled. Existing channels were not changed.",
         "Tiket baru dinonaktifkan. Kanal yang sudah ada tidak diubah."));
     }
-    if (action === "panel") {
-      const settings = client.store.get_settings(guild.id);
-      if (!settings.ticket_category_id || !settings.ticket_staff_role_id) {
-        return reply_private(interaction, t("Use `/ticket setup` first.", "Gunakan `/ticket setup` terlebih dahulu."));
-      }
-      return interaction.reply(create_ticket_panel(client, interaction));
+    await interaction.deferReply(private_flags);
+    if (action === "panel" || action === "diagnose") {
+      const {problem, category, staff} = await ticket_config(guild, client.store);
+      if (problem) return reply_private(interaction, problem);
+      if (action === "diagnose") return reply_private(interaction, `${t("Ready", "Siap")} · ${category.name} · ${staff ? `<@&${staff.id}>` : t("Administrators only", "Hanya administrator")}`);
+      if (!interaction.channel?.isSendable() || interaction.channel.isThread() || !interaction.appPermissions.has([permissions.ViewChannel,permissions.SendMessages,permissions.EmbedLinks,permissions.ReadMessageHistory])) return reply_private(interaction,t("Choose a channel where I can post cards and read history.","Pilih kanal tempat saya dapat mengirim kartu dan membaca riwayat."));
+      const post = await post_ticket_panel(guild, interaction.channel);
+      return reply_private(interaction, `🎫 https://discord.com/channels/${guild.id}/${post.channel}/${post.message}`);
     }
 
-    const category = guild.channels.cache.get(options.getChannel("category", true).id);
-    const role = guild.roles.cache.get(options.getRole("staff_role", true).id);
-    if (!role || role.id === guild.id || role.managed) {
+    const settings = client.store.get_settings(guild.id);
+    const role_id = options.getRole("staff_role")?.id ?? settings.ticket_staff_role_id;
+    const role = await resolve_resource(guild.roles, role_id, 10011);
+    if (role_id && (!role || role.id === guild.id || role.managed)) {
       return reply_private(interaction, t("Choose a regular staff role, not @everyone or an integration role.",
         "Pilih peran staf biasa, bukan @everyone atau peran integrasi."));
     }
+    const selected = options.getChannel("category");
+    const category = await resolve_resource(guild.channels, selected?.id ?? settings.ticket_category_id, 10003) ?? await ensure_ticket_category(guild);
     if (!can_manage_category(guild, category)) {
       return reply_private(interaction, t("Afterhours needs Manage Channels, Manage Roles, and permission to view and post in the ticket category.",
         "Afterhours memerlukan izin Kelola Kanal, Kelola Peran, serta izin melihat dan mengirim pesan di kategori tiket."));
     }
 
-    client.store.set_settings(guild.id, { ticket_category_id: category.id, ticket_staff_role_id: role.id });
+    client.store.set_settings(guild.id, { ticket_category_id: category.id, ticket_staff_role_id: role?.id ?? null, tickets_disabled: 0 });
     return reply_private(interaction, t("Tickets are ready. Use `/ticket panel` to post the button for members.",
       "Tiket siap. Gunakan `/ticket panel` untuk menampilkan tombol bagi anggota."));
   }

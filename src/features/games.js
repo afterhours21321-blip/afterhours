@@ -92,7 +92,6 @@ function game_view(game) {
   return { embeds: [embed], components, allowedMentions: { parse: [] } };
 }
 function refresh(game) {
-  // Serialize edits so a slow Discord response cannot replace a newer turn.
   game.tail = game.tail.catch(() => {}).then(() => game.root.editReply(game_view(game)));
   return game.tail;
 }

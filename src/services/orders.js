@@ -57,7 +57,6 @@ async function open_checkout(client, guild_id, discord_id, product, payment_meth
   let url;
   try { url = await client.payments.gateway.create_checkout(order, product); }
   catch (error) {
-    // No checkout link was delivered to the buyer; release its reservation.
     store.update_order_status(order,"failed",null);
     throw error;
   }

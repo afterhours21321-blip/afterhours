@@ -23,7 +23,6 @@ async function transcript(channel, ticket) {
     bytes = 0,
     clipped = false;
   const lines = [];
-  // Page strictly before closure; staff notes posted after archiving stay out of the export.
   for (;;) {
     const batch = await channel.messages.fetch({ limit: 100, before, cache: false });
     const messages = [...batch.values()].sort((a, b) => (a.id === b.id ? 0 : BigInt(a.id) > BigInt(b.id) ? -1 : 1));

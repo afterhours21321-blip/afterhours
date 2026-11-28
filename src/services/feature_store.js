@@ -3,7 +3,8 @@ const { add_columns, queries } = require("./sql");
 const defaults = {
   language: "en", banner_url: null, lounge_hub_id: null, ticket_category_id: null, ticket_staff_role_id: null,
   prefix: "S!", timezone: "UTC", quiet_start: null, quiet_end: null, announcements_id: null, confessions_id: null,
-  ai_member_seconds: 10, ai_global_seconds: 0, rep_board: 1, transcript_days: 30, transcript_access: "staff"
+  ai_member_seconds: 10, ai_global_seconds: 0, rep_board: 1, transcript_days: 30, transcript_access: "staff",
+  lounge_disabled: 0, tickets_disabled: 0, updates_channel_id: null, updates_disabled: 0
 };
 
 function create_feature_store(database) {
@@ -68,7 +69,9 @@ function create_feature_store(database) {
     prefix: "TEXT NOT NULL DEFAULT 'S!'", timezone: "TEXT NOT NULL DEFAULT 'UTC'", quiet_start: "TEXT", quiet_end: "TEXT",
     announcements_id: "TEXT", confessions_id: "TEXT", ai_member_seconds: "INTEGER NOT NULL DEFAULT 10",
     ai_global_seconds: "INTEGER NOT NULL DEFAULT 0", rep_board: "INTEGER NOT NULL DEFAULT 1",
-    transcript_days: "INTEGER NOT NULL DEFAULT 30", transcript_access: "TEXT NOT NULL DEFAULT 'staff'"
+    transcript_days: "INTEGER NOT NULL DEFAULT 30", transcript_access: "TEXT NOT NULL DEFAULT 'staff'",
+    lounge_disabled: "INTEGER NOT NULL DEFAULT 0", tickets_disabled: "INTEGER NOT NULL DEFAULT 0",
+    updates_channel_id: "TEXT", updates_disabled: "INTEGER NOT NULL DEFAULT 0"
   });
   add_columns(database, "tickets", { claimed_by: "TEXT", priority: "TEXT NOT NULL DEFAULT 'normal'" });
   database.exec(`CREATE TABLE IF NOT EXISTS ticket_transcripts (guild TEXT NOT NULL, channel TEXT PRIMARY KEY,
@@ -78,6 +81,8 @@ function create_feature_store(database) {
   add_columns(database, "store_products", { stock_limit: "INTEGER" });
   add_columns(database, "store_orders", { delivered_at: "INTEGER", delivery: "TEXT", stock_checked_at: "INTEGER" });
   const { stmt } = queries(database);
+  database.exec(`CREATE TABLE IF NOT EXISTS guild_posts (guild TEXT NOT NULL, kind TEXT NOT NULL, channel TEXT NOT NULL,
+    message TEXT NOT NULL, PRIMARY KEY(guild,kind)) STRICT;`);
 
   const statements = {
     settings: database.prepare("SELECT * FROM guild_settings WHERE guild_id = ?"),
@@ -141,6 +146,9 @@ function create_feature_store(database) {
 
   return {
     get_settings, set_settings,
+    get_post: (g, kind) => stmt("SELECT channel,message FROM guild_posts WHERE guild=? AND kind=?").get(g, kind),
+    save_post: (g, kind, ch, msg) => stmt(`INSERT INTO guild_posts VALUES(?,?,?,?) ON CONFLICT(guild,kind)
+      DO UPDATE SET channel=excluded.channel,message=excluded.message`).run(g, kind, ch, msg),
     get_ai_chat_channel: guild_id => guild_id ? statements.ai_chat_channel.get(guild_id)?.channel_id ?? null : null,
     set_ai_chat_channel: (guild_id, channel_id) => channel_id ? statements.set_ai_chat_channel.run(guild_id, channel_id)
       : stmt("DELETE FROM ai_chat_channels WHERE guild_id=?").run(guild_id),

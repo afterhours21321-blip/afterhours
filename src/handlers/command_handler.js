@@ -1,8 +1,6 @@
 const { readdirSync: readdir_sync } = require("node:fs");
 const { join } = require("node:path");
 
-// Expose popular actions in the picker directly. The grouped command remains the
-// single source for option validation, permissions and execution.
 const shortcuts = {
   memory: "afterhours memory",
   birthday: "community birthday",

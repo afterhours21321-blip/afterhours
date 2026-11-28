@@ -1,15 +1,19 @@
 const { ChannelType: channel_type, MessageFlags: message_flags, PermissionFlagsBits: permissions, SlashCommandBuilder: slash_command_builder } = require("discord.js");
-const { can_use_hub, create_lounge_view } = require("../../services/lounge");
+const { hub_problem, create_lounge_view, recover_lounges, last_failures } = require("../../services/lounge");
+const { hub_for, unique_channel, voice_names, resolve_resource } = require("../../services/guild_resources");
+const { log_error } = require("../../services/errors");
 const { manage_access } = require("../../services/lounge_lock");
 const { get_translator } = require("../../services/i18n");
 const { reply_private } = require("../../services/replies");
 
 module.exports = {
   data: new slash_command_builder().setName("lounge").setDescription("Open temporary voice rooms and manage your lounge")
-    .addSubcommand(command => command.setName("setup").setDescription("Set the join-to-create voice hub or omit it to disable (Manage Server)")
+    .addSubcommand(command => command.setName("setup").setDescription("Set or reconnect the existing join-to-create voice hub (Manage Server)")
       .addChannelOption(option => option.setName("hub").setDescription("Voice channel members join to open a lounge")
         .addChannelTypes(channel_type.GuildVoice)))
     .addSubcommand(command => command.setName("room").setDescription("See the lounge you're in or where to open one"))
+    .addSubcommand(command => command.setName("disable").setDescription("Disable join-to-create for this server (Manage Server)"))
+    .addSubcommand(command => command.setName("diagnose").setDescription("Check the live hub, permissions and last room creation error"))
     .addSubcommand(command => command.setName("stats").setDescription("See session duration, arrivals, peak listeners and activity"))
     .addSubcommand(command => command.setName("claim").setDescription("Take over your current lounge after its host leaves"))
     .addSubcommand(command => command.setName("lock").setDescription("Lock your temporary voice lounge"))
@@ -23,24 +27,32 @@ module.exports = {
     const { client, guild, options, user } = interaction;
     const t = get_translator(interaction);
     const store = client.store;
-    const hub_id = store.get_settings(guild.id).lounge_hub_id;
+    const config = store.get_settings(guild.id);
+    const current_hub = hub_for(guild, config);
+    const hub_id = current_hub?.id;
+    if (action === "diagnose") {
+      const last = last_failures.get(guild.id);
+      const detail = config.lounge_disabled ? t("Disabled by staff.","Dinonaktifkan oleh staf.") : hub_problem(guild, current_hub, t) || t("Hub permissions are ready.","Izin hub sudah siap.");
+      return reply_private(interaction, `${hub_id ? `<#${hub_id}> · ` : ""}${detail}${last ? `\n<t:${Math.floor(last.at/1000)}:R> · ${last.problem}` : ""}`);
+    }
 
-    if (action === "setup") {
+    if (action === "setup" || action === "disable") {
       if (!interaction.memberPermissions?.has(permissions.ManageGuild)) {
         return reply_private(interaction, t("You need Manage Server to set up the lounge.", "Kamu perlu izin Kelola Server untuk mengatur lounge."));
       }
-      const selected = options.getChannel("hub");
-      if (!selected) {
-        store.set_settings(guild.id, { lounge_hub_id: null });
+      if (action === "disable") {
+        store.set_settings(guild.id, { lounge_hub_id: null, lounge_disabled: 1 });
         return reply_private(interaction, t("No new lounges will open. Existing rooms close when empty.", "Lounge baru tidak akan dibuka. Kanal yang ada akan ditutup saat kosong."));
       }
 
-      const hub = guild.channels.cache.get(selected.id);
-      if (store.get_lounge(selected.id) || !can_use_hub(guild, hub)) {
-        return reply_private(interaction, t("Choose a permanent voice channel where Afterhours can connect, manage channels, and move members.",
-          "Pilih kanal suara permanen tempat Afterhours dapat terhubung, mengelola kanal, dan memindahkan anggota."));
-      }
-      store.set_settings(guild.id, { lounge_hub_id: hub.id });
+      await interaction.deferReply({ flags: message_flags.Ephemeral });
+      const selected = options.getChannel("hub");
+      const hub = selected ? await resolve_resource(guild.channels, selected.id, 10003) : current_hub || unique_channel(guild,[channel_type.GuildVoice],voice_names);
+      const reason = hub_problem(guild, hub, t);
+      if (reason) return reply_private(interaction, reason);
+      if (store.get_lounge(hub.id)) return reply_private(interaction,t("Choose a permanent voice channel.","Pilih kanal suara permanen."));
+      store.set_settings(guild.id, { lounge_hub_id: hub.id, lounge_disabled: 0 });
+      void recover_lounges(guild).catch(e => log_error("lounge setup recovery", e));
       return reply_private(interaction, t(`Join <#${hub.id}> to create a temporary voice lounge.`, `Masuk ke <#${hub.id}> untuk membuat lounge suara sementara.`));
     }
 

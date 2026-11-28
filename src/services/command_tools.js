@@ -3,7 +3,6 @@ const { get_translator } = require("./i18n");
 const { reply_private } = require("./replies");
 const { create_themed_embed } = require("./theme");
 
-// Keep the option schema shared between the grouped command and its picker shortcut.
 function option(type, name, description, config = {}) {
   return command =>
     command[`add${type}Option`](input => {
@@ -15,7 +14,7 @@ function option(type, name, description, config = {}) {
       if (config.min != null) type === "String" ? input.setMinLength(config.min) : input.setMinValue(config.min);
       if (config.choices)
         input.addChoices(...config.choices.map(value => (typeof value === "string" ? { name: value, value } : value)));
-      if (type === "Channel") input.addChannelTypes(ChannelType.GuildText);
+      if (type === "Channel") input.addChannelTypes(...(config.types ?? [ChannelType.GuildText]));
       return input;
     });
 }

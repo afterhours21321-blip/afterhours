@@ -32,8 +32,8 @@ function create_topics(t) {
       fields: [
         { name: t("Hang out or ask for help", "Bersantai atau minta bantuan"), value: t("`/lounge room` shows your room or where to create one. `/ticket open` opens a private support ticket.",
           "`/lounge room` menunjukkan kanalmu atau tempat membuatnya. `/ticket open` membuka tiket bantuan privat.") },
-        { name: t("For server staff", "Untuk staf server"), value: t("Use `/onboarding` for welcome and roles, `/lounge setup` for voice rooms, or `/ticket setup` and `/ticket panel` for support.",
-          "Gunakan `/onboarding` untuk sambutan dan peran, `/lounge setup` untuk kanal suara, atau `/ticket setup` dan `/ticket panel` untuk bantuan.") }
+        { name: t("For server staff", "Untuk staf server"), value: t("Use `/settings server_layout` to connect the guide, music, voice and ticket desk. `/settings update_channel` selects where release notes appear.",
+          "Gunakan `/settings server_layout` untuk menata panduan, musik, suara, dan tiket. `/settings update_channel` memilih kanal catatan rilis.") }
       ]
     },
     social: {
@@ -57,7 +57,7 @@ function create_topics(t) {
       fields:[{name:t("Staff setup","Pengaturan staf"),value:"`/community timezone`  ·  `/community quiet_hours`  ·  `/community announcements`  ·  `/community event_create`"}] },
     desk:{ label:t("Voice & support","Suara & bantuan"),emoji:"🎫",tone:"blue",title:t("Rooms & the support desk","Kanal & meja bantuan"),
       description:t("Lounge controls work inside your temporary voice room. Ticket controls work in the private ticket channel.","Kontrol lounge digunakan dari kanal suara sementara. Kontrol tiket digunakan di kanal tiket privat."),
-      fields:[{name:t("Start here","Mulai di sini"),value:"`/lounge room`  ·  `/ticket open`"}] },
+      fields:[{name:t("Start here","Mulai di sini"),value:"`/lounge room`  ·  `/ticket open`"},{name:t("Setup diagnostics","Diagnostik pengaturan"),value:"`/lounge diagnose`  ·  `/ticket diagnose`"}] },
     ai:{ label:t("AI & preferences","AI & preferensi"),emoji:"🌌",tone:"violet",title:t("Talk to Afterhours","Ngobrol dengan Afterhours"),
       description:t("Use `/afterhours memory` to opt in, view or erase your genre and conversation style. Only those preferences and your current AI-room message are sent to Groq.","Pakai `/afterhours memory` untuk mengaktifkan, melihat, atau menghapus genre dan gaya obrolan. Hanya preferensi itu dan pesan di kanal AI yang dikirim ke Groq."),
       fields:[{name:t("Staff setup","Pengaturan staf"),value:"`/settings ai_channel`  ·  `/settings ai_cooldown`"}] },

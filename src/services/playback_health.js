@@ -1,0 +1,95 @@
+const { get_error_code, is_connection_error } = require("./errors");
+const { create_themed_embed } = require("./theme");
+
+const failures = new Map(),
+  pending = new WeakMap(),
+  source_errors = new WeakMap();
+const advice = {
+  restricted: [
+    "YouTube restricts this recording. Try a public, unrestricted video.",
+    "Rekaman ini dibatasi YouTube. Coba video publik tanpa batasan."
+  ],
+  provider: [
+    "YouTube is declining playback from this bot host. Try again later.",
+    "YouTube menolak pemutaran dari host bot ini. Coba lagi nanti."
+  ],
+  format: [
+    "YouTube returned no playable audio for this recording. Try another version.",
+    "YouTube tidak menyediakan audio yang bisa diputar untuk rekaman ini. Coba versi lain."
+  ],
+  network: [
+    "The audio source didn’t respond. Check the host’s connection and try again.",
+    "Sumber audio tidak merespons. Periksa koneksi host dan coba lagi."
+  ],
+  ffmpeg: [
+    "FFmpeg couldn’t decode the audio. Check the host’s FFmpeg installation or try another recording.",
+    "FFmpeg gagal membaca audio. Periksa instalasi FFmpeg atau coba rekaman lain."
+  ],
+  voice: [
+    "The Discord voice connection failed. Check Connect, Speak and outbound UDP on the bot host.",
+    "Koneksi suara Discord gagal. Periksa izin Hubungkan, Bicara, dan UDP keluar pada host."
+  ],
+  codec: [
+    "The voice codec or encryption library is unavailable. Run npm ci on the bot host.",
+    "Codec suara atau pustaka enkripsi tidak tersedia. Jalankan npm ci pada host bot."
+  ],
+  unavailable: [
+    "This video is unavailable or hasn’t started yet. Try a different track.",
+    "Video ini tidak tersedia atau belum dimulai. Coba lagu lain."
+  ],
+  search: [
+    "No playable search result. Try a YouTube video link.",
+    "Tidak ada hasil yang bisa diputar. Coba tautan video YouTube."
+  ],
+  other: [
+    "Playback stopped unexpectedly. Staff can check the bot log for this request.",
+    "Pemutaran tiba-tiba berhenti. Staf dapat memeriksa log bot."
+  ]
+};
+function classify(error) {
+  const code = String(get_error_code(error) ?? "");
+  if (["BOT_CHECK", "RATE_LIMITED", "AUTH_FAILED", "403", "429"].includes(code)) return "provider";
+  if (["REGION_BLOCKED", "AGE_RESTRICTED", "NON_NSFW", "MEMBERS_ONLY", "PREMIUM_ONLY", "PRIVATE"].includes(code))
+    return "restricted";
+  if (["NO_FORMAT", "NO_STREAM_URL", "UNPLAYABLE_FORMATS", "CANNOT_GET_STREAM_URL", "PLAYER_SOLVE_FAILED"].includes(code))
+    return "format";
+  if (["NOT_FOUND", "NOT_STARTED", "UNAVAILABLE_VIDEO"].includes(code)) return "unavailable";
+  if (code === "NO_RESULT") return "search";
+  if (code.startsWith("FFMPEG_")) return "ffmpeg";
+  if (code.startsWith("VOICE_")) return "voice";
+  if (code === "ENCRYPTION_LIBRARIES_MISSING" || /(?:opus|dave protocol|encryption package)/i.test(error?.message || ""))
+    return "codec";
+  return code === "REQUEST_FAILED" || is_connection_error(error) ? "network" : "other";
+}
+function remember(id, error) {
+  const failure = { kind: classify(error), at: Date.now() };
+  failures.delete(id);
+  if (failures.size >= 500) failures.delete(failures.keys().next().value);
+  failures.set(id, failure);
+  return failure;
+}
+function event_failure(queue, song, error) {
+  const underlying = source_errors.get(song) || error;
+  const failure = remember(queue.id, underlying);
+  const request = pending.get(song?.metadata);
+  if (request) request.failure ??= failure;
+  return { failure, handled: Boolean(request), underlying };
+}
+function status(client, guild_id, t) {
+  const last = failures.get(guild_id);
+  const description =
+    last && Date.now() - last.at < 3600000
+      ? `${t(...advice[last.kind])}\n\n<t:${Math.floor(last.at / 1000)}:R> · \`${last.kind}\``
+      : t(
+          "No recent playback failure. Join a voice channel and use `/play`.",
+          "Tidak ada kegagalan pemutaran terbaru. Masuk ke kanal suara lalu gunakan `/play`."
+        );
+  return {
+    embeds: [
+      create_themed_embed(client, t("Playback diagnostics", "Diagnostik pemutaran"), "blue")
+        .setTitle(t("Player idle", "Pemutar tidak aktif"))
+        .setDescription(description)
+    ]
+  };
+}
+module.exports = { advice, classify, remember, event_failure, status, pending, source_errors };

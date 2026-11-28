@@ -107,7 +107,6 @@ function create_community_store(db) {
         .map(r => r.name);
       if (stmt("SELECT 1 FROM member_stats WHERE guild_id=? AND user_id=? AND reputation>=5").get(g, u))
         rows.unshift("Community contributor");
-      // Only an RSVP kept through the start counts. Withdrawing beforehand removes eligibility.
       if (
         stmt("SELECT 1 FROM rsvps JOIN events ON events.id=rsvps.event WHERE guild=? AND user=? AND starts<=? LIMIT 1").get(
           g,

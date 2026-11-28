@@ -9,7 +9,8 @@ const { execute: on_interaction } = require("../src/events/interaction_create");
 const { execute: on_voice_state_update } = require("../src/events/voice_state_update");
 const { normalize_music_query, play_track, run_music_action } = require("../src/services/music");
 const { request_music_refresh } = require("../src/services/music_panel");
-const { with_read_ahead } = require("../src/handlers/music_handler");
+const { Readable } = require("node:stream");
+const { create_audio_source } = require("../src/services/audio_source");
 
 function create_music_fixture() {
   const leaves = [];
@@ -227,12 +228,34 @@ test("the panel refreshes from voice state events, throttles manual updates, and
   assert.equal(connection.listenerCount("stateChange"), 0);
 });
 
-test("read-ahead wraps recorded HTTPS media and leaves live manifests alone", () => {
-  const on_demand = "https://media.example/videoplayback";
-  const manifest = "https://media.example/api/manifest/hls_playlist";
-  assert.equal(with_read_ahead(on_demand, false), `async:${on_demand}`);
-  assert.equal(with_read_ahead(on_demand, true), on_demand);
-  assert.equal(with_read_ahead(manifest, false), manifest);
+test("FFmpeg can seek registered recordings; URL-less audio streams normally and finished handles expire", async ctx => {
+  const relay = create_audio_source(), song = { stream: {} }, data = Buffer.from("saved sample audio");
+  ctx.after(() => relay.close());
+  const format = {contentLength:data.length,mimeType:"audio/webm",url:"https://example.org/media"};
+  const media = {format, read:({range}) => Readable.from([range ? data.subarray(range.start, range.end+1) : data])};
+  const url = song.stream.url = await relay.register(song,media,65536,()=>{});
+  const res = await fetch(url,{headers:{range:"bytes=2-6"}});
+  assert.equal(res.status,206); assert.equal(await res.text(),"ved s");
+  assert.equal((await fetch(url,{headers:{range:"bytes=1000-"}})).status,416);
+  delete format.url;
+  const streamed = await fetch(url,{headers:{range:"bytes=0-"}});
+  assert.equal(streamed.status,200); assert.equal(await streamed.text(),data.toString());
+  relay.release(song);
+  assert.equal(song.stream.url,undefined); assert.equal((await fetch(url)).status,404);
+});
+
+test("a startup error emitted by DisTube returns one useful reply and an idle diagnostic", async ctx => {
+  const { source, queue, panel_updates } = create_music_fixture();
+  ctx.mock.method(console,"warn",()=>{});
+  source.client.distube.play = async (_voice,_query,{metadata}) => {
+    source.client.distube.emit(music_events.ERROR, Object.assign(new Error("provider refused"),{code:"BOT_CHECK"}),queue,{metadata});
+  };
+  assert.match(await play_track(source,"A recording"),/YouTube is declining playback/);
+  assert.equal(panel_updates.length,0);
+  const idle = await run_music_action(source,"status");
+  assert.match(idle.embeds[0].toJSON().description,/YouTube is declining playback/);
+  source.client.distube.emit(music_events.ERROR,new Error("separate failure"),queue,{metadata:{}});
+  await flush_tasks(); assert.equal(panel_updates.length,1);
 });
 
 test("voice playback stops when the last human leaves", async () => {

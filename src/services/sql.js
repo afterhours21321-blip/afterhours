@@ -1,4 +1,3 @@
-// Statements and transactions are scoped to the connection (including in-memory stores).
 function queries(db) {
   const cache = new Map();
   function stmt(sql) {

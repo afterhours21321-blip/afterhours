@@ -176,7 +176,7 @@ test("events require staff, RSVP toggles are durable and lists respect channel v
 
 test("scheduler defers announcements, honors birthday privacy and does not repeat a delivered notification", async ctx => {
   const f = fixture(ctx),
-    now = Date.parse("2030-12-01T02:00Z"); // 09:00 Jakarta
+    now = Date.parse("2030-12-01T02:00Z");
   f.store.set_settings("guild", {
     announcements_id: "room",
     timezone: "Asia/Jakarta",
