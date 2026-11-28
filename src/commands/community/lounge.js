@@ -1,5 +1,6 @@
 const { ChannelType: channel_type, MessageFlags: message_flags, PermissionFlagsBits: permissions, SlashCommandBuilder: slash_command_builder } = require("discord.js");
 const { can_use_hub, create_lounge_view } = require("../../services/lounge");
+const { manage_access } = require("../../services/lounge_lock");
 const { get_translator } = require("../../services/i18n");
 const { reply_private } = require("../../services/replies");
 
@@ -9,16 +10,19 @@ module.exports = {
       .addChannelOption(option => option.setName("hub").setDescription("Voice channel members join to open a lounge")
         .addChannelTypes(channel_type.GuildVoice)))
     .addSubcommand(command => command.setName("room").setDescription("See the lounge you're in or where to open one"))
+    .addSubcommand(command => command.setName("stats").setDescription("See session duration, arrivals, peak listeners and activity"))
+    .addSubcommand(command => command.setName("claim").setDescription("Take over your current lounge after its host leaves"))
+    .addSubcommand(command => command.setName("lock").setDescription("Lock your temporary voice lounge"))
+    .addSubcommand(command => command.setName("unlock").setDescription("Restore the room's original voice access"))
     .addSubcommand(command => command.setName("rename").setDescription("Rename the lounge you're hosting")
       .addStringOption(option => option.setName("name").setDescription("New lounge name").setMaxLength(80).setRequired(true)))
     .addSubcommand(command => command.setName("limit").setDescription("Set how many people can enter your lounge")
       .addIntegerOption(option => option.setName("members").setDescription("Capacity (0 means no limit)").setMinValue(0).setMaxValue(99).setRequired(true))),
 
-  async execute(interaction) {
+  async execute(interaction, action = interaction.options.getSubcommand()) {
     const { client, guild, options, user } = interaction;
     const t = get_translator(interaction);
     const store = client.store;
-    const action = options.getSubcommand();
     const hub_id = store.get_settings(guild.id).lounge_hub_id;
 
     if (action === "setup") {
@@ -47,7 +51,8 @@ module.exports = {
         `Masuk ke <#${hub_id}> untuk membuka lounge, lalu jalankan perintah dari sana.`) : t("The lounge hub hasn't been set up.", "Hub lounge belum diatur."));
     }
 
-    if (action === "room") return interaction.reply({ ...create_lounge_view(interaction, room, channel), flags: message_flags.Ephemeral });
+    if (action === "room" || action === "stats") return interaction.reply({ ...create_lounge_view(interaction, room, channel), flags: message_flags.Ephemeral });
+    if (["claim", "lock", "unlock"].includes(action)) return manage_access(interaction, action, channel, room);
     if (room.owner_id !== user.id && !interaction.memberPermissions?.has(permissions.ManageChannels)) {
       return reply_private(interaction, t("Only the lounge host or staff can change this room.", "Hanya tuan rumah lounge atau staf yang dapat mengubah kanal ini."));
     }

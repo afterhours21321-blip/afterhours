@@ -13,7 +13,8 @@ const eight_ball_answers = [
   ["I wouldn't bet the aux cord on it.", "Saya tidak akan mempertaruhkan kabel aux untuk itu."]
 ];
 
-module.exports = {
+const { extend_command, card, send_card } = require("../../services/command_tools");
+module.exports = extend_command({
   data: new slash_command_builder()
     .setName("fun")
     .setDescription("Play a quick game with Afterhours")
@@ -38,7 +39,7 @@ module.exports = {
       const question = interaction.options.getString("question", true).trim();
       if (!question) return reply_private(interaction, t("Ask the eight ball a question first.", "Ajukan pertanyaan ke bola ajaib terlebih dahulu."));
 
-      return interaction.reply(`🎱 ${escape_markdown(question)}\n**${t(...eight_ball_answers[random_int(eight_ball_answers.length)])}**`);
+      return send_card(interaction,card(interaction,t("Arcade","Arkade"),"🎱 Eight ball",`${escape_markdown(question)}\n\n**${t(...eight_ball_answers[random_int(eight_ball_answers.length)])}**`));
     }
 
     if (action === "choose") {
@@ -46,11 +47,11 @@ module.exports = {
       if (error) return reply_private(interaction, error);
 
       const choice = escape_markdown(choices[random_int(choices.length)]);
-      return interaction.reply(t(`🌙 I'm going with **${choice}**.`, `🌙 Saya memilih **${choice}**.`));
+      return send_card(interaction,card(interaction,t("Arcade","Arkade"),t("Tonight’s pick","Pilihan malam ini"),`✦  **${choice}**`,"gold"));
     }
 
     const sides = interaction.options.getInteger("sides") ?? 6;
     const result = random_int(1, sides + 1);
-    return interaction.reply(t(`🎲 You rolled **${result}** on a ${sides}-sided die.`, `🎲 Kamu mendapat **${result}** dari dadu ${sides} sisi.`));
+    return send_card(interaction,card(interaction,t("Arcade","Arkade"),`🎲  ${result}`,t(`Rolled a ${sides}-sided die.`,`Hasil lemparan dadu ${sides} sisi.`),"gold"));
   }
-};
+}, require("../../features/games"));

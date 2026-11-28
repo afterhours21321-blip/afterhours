@@ -96,6 +96,7 @@ async function enter_lounge_hub(state, hub) {
       });
       try {
         store.add_lounge(channel.id, guild.id, member.id);
+        store.increment_count(guild.id,"sessions");
       } catch (error) {
         await channel.delete("Afterhours could not save temporary lounge")
           .catch(cleanup_error => log_error("could not clean up unsaved lounge", cleanup_error));
@@ -114,14 +115,21 @@ async function enter_lounge_hub(state, hub) {
 function create_lounge_view(interaction, room, channel) {
   const t = get_translator(interaction);
   const listeners = channel.members.filter(member => !member.user.bot).size;
+  const minutes = Math.max(0,Math.floor((Date.now()-(room.started_at || channel.createdTimestamp))/60000));
   const embed = create_themed_embed(interaction.client, "Lounge", "rose")
     .setTitle(channel.name)
     .setDescription(t("Make yourself at home. This voice room goes away when everyone leaves.",
       "Selamat bersantai. Kanal suara ini akan dihapus setelah semua orang keluar."))
     .addFields(
       { name: t("Host", "Tuan rumah"), value: `<@${room.owner_id}>`, inline: true },
-      { name: t("Listeners", "Pendengar"), value: `${listeners}${channel.userLimit ? ` / ${channel.userLimit}` : ""}`, inline: true }
+      { name: t("Listeners", "Pendengar"), value: `${listeners}${channel.userLimit ? ` / ${channel.userLimit}` : ""}`, inline: true },
+      { name: t("Access", "Akses"), value: room.lock_state ? t("Locked","Terkunci") : t("Hub rules","Aturan hub"), inline:true },
+      { name: t("Session duration", "Durasi sesi"), value:`${Math.floor(minutes/60)}h ${minutes%60}m`,inline:true },
+      { name: t("Arrivals / peak", "Kedatangan / puncak"), value:`${room.joins} / ${Math.max(room.peak,listeners)}`,inline:true },
+      { name: t("Last movement", "Aktivitas terakhir"), value:room.last_activity ? `<t:${Math.floor(room.last_activity/1000)}:R>` : "—",inline:true }
     );
+  const people = channel.members.filter(member=>!member.user.bot).first(8);
+  if (people.length) embed.addFields({name:t("In the room","Di dalam kanal"),value:people.map(m=>`<@${m.id}>`).join("  ·  ") + (listeners>8?`  +${listeners-8}`:"")});
   const link = new button_builder().setStyle(button_style.Link).setLabel(t("Open voice room", "Buka kanal suara"))
     .setURL(`https://discord.com/channels/${room.guild_id}/${room.channel_id}`);
   return { embeds: [embed], components: [new action_row_builder().addComponents(link)] };

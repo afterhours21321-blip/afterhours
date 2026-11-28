@@ -1,6 +1,7 @@
 const { SlashCommandBuilder: slash_command_builder } = require("discord.js");
 const { reply_private } = require("../../services/replies");
 const { get_translator } = require("../../services/i18n");
+const { card, send_card } = require("../../services/command_tools");
 
 module.exports = {
   data: new slash_command_builder()
@@ -21,7 +22,8 @@ module.exports = {
       return reply_private(interaction, t(`You can give reputation again ${time}.`, `Kamu dapat memberi reputasi lagi ${time}.`));
     }
 
-    return interaction.reply(t(`✨ <@${interaction.user.id}> gave <@${recipient.id}> a reputation point. They now have **${result.reputation}**.`,
-      `✨ <@${interaction.user.id}> memberi satu poin reputasi kepada <@${recipient.id}>. Totalnya sekarang **${result.reputation}**.`));
+    return send_card(interaction,card(interaction,t("Recognition","Apresiasi"),t("A little recognition","Sedikit apresiasi"),
+      t(`<@${interaction.user.id}> gave <@${recipient.id}> a reputation point.`,`<@${interaction.user.id}> memberi satu poin reputasi kepada <@${recipient.id}>.`),"gold")
+      .addFields({name:t("Reputation","Reputasi"),value:`✦  **${result.reputation}**`,inline:true}));
   }
 };

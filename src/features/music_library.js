@@ -1,0 +1,140 @@
+const { PermissionFlagsBits: P } = require("discord.js");
+const { text, bool, page, card, send_card, private_flags, page_of, clean } = require("../services/command_tools");
+const { get_translator } = require("../services/i18n");
+const { reply_private } = require("../services/replies");
+const { normalize_music_query, play_track, get_queue_voice_id } = require("../services/music");
+const { lookup_lyrics } = require("../services/lyrics");
+
+const name_option = text("name", "Your playlist name", { required: true, max: 40 });
+const link = text("url", "YouTube video URL (default: the current track)", { max: 300 });
+const actions = {
+  lyrics: ["Read available licensed lyrics for the currently playing track", page],
+  favorite: [
+    "Save the current track or a YouTube video to your favorites",
+    link,
+    bool("remove", "Remove instead of saving")
+  ],
+  favorites: ["Browse your private collection of favorite tracks", page],
+  playlist_create: ["Create a personal playlist in this server", name_option],
+  playlist_add: ["Add the current track or a YouTube video to your playlist", name_option, link],
+  playlist_play: ["Queue the tracks in one of your playlists, in order", name_option],
+  playlists: ["List your playlists, or show tracks in a playlist", text("name", "Playlist to open", { max: 40 }), page],
+  playlist_remove: [
+    "Remove a track from your playlist",
+    name_option,
+    text("url", "YouTube video to remove", { required: true, max: 300 })
+  ],
+  playlist_delete: ["Delete one of your personal playlists", name_option]
+};
+function visible_song(i) {
+  const queue = i.client.distube.getQueue(i.guildId);
+  if (!queue?.songs.length || queue.stopped) return null;
+  const voice = get_queue_voice_id(i.guild, queue);
+  if (!(voice && i.member?.voice?.channelId === voice) && !queue.voice.channel?.permissionsFor(i.user)?.has(P.ViewChannel))
+    return null;
+  return queue.songs[0];
+}
+async function execute(i, action) {
+  const s = i.client.store,
+    t = get_translator(i),
+    g = i.guildId,
+    u = i.user.id,
+    o = i.options;
+  const say = (en, id) => reply_private(i, t(en, id));
+  const name = o.getString("name")?.trim();
+  if (action.startsWith("playlist_") && !name) return say("Enter a playlist name.", "Masukkan nama daftar putar.");
+  const desk = t("Record shelf", "Rak rekaman");
+  if (action === "lyrics") {
+    const song = visible_song(i);
+    if (!song)
+      return say(
+        "Play a track in a voice channel you can see first.",
+        "Putar lagu di kanal suara yang dapat kamu lihat dulu."
+      );
+    await i.deferReply(private_flags);
+    let result;
+    try {
+      result = await lookup_lyrics(song, process.env.jamendo_client_id);
+    } catch {
+      return say("The lyrics source is unavailable right now.", "Sumber lirik sedang tidak tersedia.");
+    }
+    if (!result)
+      return say("No licensed lyrics are available for this recording.", "Tidak ada lirik berlisensi untuk rekaman ini.");
+    const chunks = result.lyrics.match(/[\s\S]{1,1900}/gu) || [],
+      part = Math.min(o.getInteger("page") || 1, chunks.length);
+    const license = result.license_url ? `[${result.license}](${result.license_url})` : result.license;
+    const embed = card(i, t("Lyric sheet", "Lembar lirik"), result.title.slice(0, 200), chunks[part - 1], "blue")
+      .addFields({
+        name: t("Words & source", "Penulis & sumber"),
+        value: `[${clean(result.artist)}](${result.source})  ·  ${license}`
+      })
+      .setFooter({ text: `${part} / ${chunks.length}   ·   /music lyrics` });
+    return send_card(i, embed, true);
+  }
+  if (action === "favorites" || action === "playlists") {
+    const lists = action === "playlists" && !name;
+    const all = action === "favorites" ? s.favorites(g, u) : lists ? s.playlists(g, u) : s.playlist_tracks(g, u, name);
+    const result = page_of(all, o.getInteger("page"), 8);
+    const lines = result.rows.map(r => (lists ? `**${clean(r.name)}**  ·  ${r.size} ♪` : `[${clean(r.title)}](${r.url})`));
+    return send_card(
+      i,
+      card(
+        i,
+        desk,
+        name || (lists ? t("Your playlists", "Daftar putarmu") : t("Your favorites", "Lagu favoritmu")),
+        lines.join("\n\n") || t("Your shelf is empty.", "Rakmu masih kosong."),
+        "blue"
+      ).setFooter({ text: `${result.footer}   ·   ${desk}` }),
+      true
+    );
+  }
+  if (action === "playlist_create")
+    return s.create_playlist(g, u, name)
+      ? say(
+          `Created **${clean(name)}**. Add tracks with \`/music playlist_add\`.`,
+          `Daftar **${clean(name)}** dibuat. Tambahkan lagu dengan \`/music playlist_add\`.`
+        )
+      : say("That name is taken or you have 20 playlists.", "Nama sudah dipakai atau kamu sudah memiliki 20 daftar putar.");
+  if (action === "playlist_delete")
+    return s.delete_playlist(g, u, name)
+      ? say("Playlist deleted.", "Daftar putar dihapus.")
+      : say("Playlist not found.", "Daftar putar tidak ditemukan.");
+  if (action === "playlist_play") {
+    const urls = s.playlist_tracks(g, u, name).map(r => r.url);
+    if (!urls.length)
+      return say(
+        "This playlist has no tracks. Try `/music playlists`.",
+        "Daftar putar ini kosong. Coba `/music playlists`."
+      );
+    await i.deferReply(private_flags);
+    return i.editReply(await play_track(i, urls[0], undefined, { name, urls }));
+  }
+  const input = o.getString("url"),
+    song = !input && visible_song(i);
+  const url = normalize_music_query(input || song?.url || "");
+  if (!url?.startsWith("https://www.youtube.com/watch?v="))
+    return say(
+      "Supply a YouTube video URL or play a track in an accessible room.",
+      "Masukkan URL video YouTube atau putar lagu di kanal yang bisa kamu lihat."
+    );
+  const title = song?.name?.slice(0, 100) || `YouTube · ${url.slice(-11)}`;
+  if (action === "favorite" && o.getBoolean("remove"))
+    return s.remove_favorite(g, u, url)
+      ? say("Favorite removed.", "Favorit dihapus.")
+      : say("That track is not in your favorites.", "Lagu itu tidak ada di favoritmu.");
+  if (action === "favorite")
+    return s.save_favorite(g, u, url, title)
+      ? say("Saved to `/music favorites`.", "Disimpan di `/music favorites`.")
+      : say("Already saved, or your shelf is full (100).", "Sudah tersimpan atau rakmu penuh (100).");
+  if (action === "playlist_remove")
+    return s.remove_track(g, u, name, url)
+      ? say("Track removed.", "Lagu dihapus.")
+      : say("Track not in this playlist.", "Lagu tidak ada di daftar ini.");
+  return s.add_track(g, u, name, url, title)
+    ? say(`Added to **${clean(name)}**.`, `Ditambahkan ke **${clean(name)}**.`)
+    : say(
+        "Check the playlist name, duplicates and the 25-track limit.",
+        "Periksa nama daftar putar, duplikat, dan batas 25 lagu."
+      );
+}
+module.exports = { actions, execute };

@@ -18,10 +18,13 @@ function format_order_status(t, status) {
   })[status];
 }
 
-async function sync_order(client, order, require_status = false) {
+async function sync_order(client, order, require_status = false, expire_missing = false) {
   const details = await client.payments.gateway.get_status(order.order_id);
   if (!details && require_status) throw new Error("Midtrans has not made the transaction status available yet");
-  if (!details) return client.store.get_order(order.order_id);
+  if (!details) {
+    if (expire_missing && Date.now() - order.created_at > checkout_window_ms + 600000) client.store.update_order_status(order, "expired", null);
+    return client.store.get_order(order.order_id);
+  }
 
   const status = get_verified_status(order, details);
   if (!status) return client.store.get_order(order.order_id);
@@ -50,8 +53,14 @@ async function open_checkout(client, guild_id, discord_id, product, payment_meth
     order_id: `ah_${random_uuid().replaceAll("-", "")}`, guild_id, discord_id,
     product_id: product.product_id, amount: product.amount, payment_method, created_at: now
   };
-  store.add_order(order);
-  const url = await client.payments.gateway.create_checkout(order, product);
+  if (!store.reserve_order(order)) return { sold_out: true };
+  let url;
+  try { url = await client.payments.gateway.create_checkout(order, product); }
+  catch (error) {
+    // No checkout link was delivered to the buyer; release its reservation.
+    store.update_order_status(order,"failed",null);
+    throw error;
+  }
   store.set_checkout_url(order.order_id, url);
   return { order: store.get_order(order.order_id) };
 }

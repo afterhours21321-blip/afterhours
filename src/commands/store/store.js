@@ -21,7 +21,7 @@ function create_order_view(interaction, order) {
   const missing = t("Not available", "Belum tersedia");
   const format_timestamp = value => value ? `<t:${Math.floor(value / 1000)}:f>` : missing;
   const embed = create_themed_embed(interaction.client, t("Store", "Toko"), order.status === "paid" ? "mint" : "gold")
-    .setTitle(t("Order details", "Detail pesanan"))
+    .setTitle(t("Sandbox receipt", "Resi sandbox"))
     .setDescription(`${t("Sandbox test order · no real charge", "Pesanan uji sandbox · tidak ada tagihan nyata")}${order.payment_method === "qris" ? " · QRIS" : ""}`)
     .addFields(
       { name: "order_id", value: `\`${order.order_id}\`` },
@@ -32,7 +32,7 @@ function create_order_view(interaction, order) {
       { name: "payment_ref", value: order.payment_ref ?? missing, inline: true },
       { name: "created_at", value: format_timestamp(order.created_at), inline: true },
       { name: "paid_at", value: format_timestamp(order.paid_at), inline: true }
-    );
+    ).setFooter({text:t("Your copy   ·   Find deliveries in /store history","Salinanmu   ·   Lihat pengiriman di /store history")});
 
   const can_checkout = order.discord_id === interaction.user.id && order.status === "pending" && order.checkout_url
     && Date.now() - order.created_at < checkout_window_ms;
@@ -41,7 +41,7 @@ function create_order_view(interaction, order) {
   return { embeds: [embed], components };
 }
 
-module.exports = {
+module.exports = require("../../services/command_tools").extend_command({
   data: new slash_command_builder().setName("store").setDescription("Browse products and manage sandbox orders")
     .addSubcommand(command => command.setName("catalog").setDescription("See items in the Afterhours store"))
     .addSubcommand(command => command.setName("product_set").setDescription("Add or update a product (Manage Server)")
@@ -73,8 +73,8 @@ module.exports = {
     const private_flags = { flags: message_flags.Ephemeral };
 
     if (action === "catalog") {
-      const products = store.list_products(guild_id);
-      const items = products.map(product => `**${escape_markdown(product.name)}** · ${format_amount(product.amount)}\n\`${product.product_id}\``);
+      const products = store.inventory(guild_id).filter(p=>p.active).slice(0,20);
+      const items = products.map(p => `**${escape_markdown(p.name)}**  ·  ${format_amount(p.amount)}\n\`${p.product_id}\`${p.stock_limit == null?"":`  ·  ${Math.max(0,p.stock_limit-p.sales-p.reserved)} ${t("available","tersedia")}`}`);
       const embed = create_themed_embed(client, t("Store", "Toko"), "mint")
         .setTitle(t("Afterhours catalog", "Katalog Afterhours"))
         .setDescription(items.join("\n\n") || t("There are no products listed yet.", "Belum ada produk yang ditampilkan."))
@@ -112,6 +112,7 @@ module.exports = {
         return reply_private(interaction, `${t("The sandbox couldn't open a checkout. Try again in a moment.",
           "Sandbox tidak dapat membuka halaman pembayaran. Coba lagi sebentar.")}${hint}`);
       }
+      if (result.sold_out) return reply_private(interaction,t("This product is out of available stock.","Stok produk ini habis."));
       if (result.retry) return reply_private(interaction, t("Wait a few seconds before opening another checkout.", "Tunggu beberapa detik sebelum membuka halaman pembayaran lain."));
       return interaction.editReply(create_order_view(interaction, result.order));
     }
@@ -148,4 +149,4 @@ module.exports = {
     }
     return interaction.editReply(create_order_view(interaction, order));
   }
-};
+}, require("../../features/store_desk"));

@@ -1,0 +1,116 @@
+const { PermissionFlagsBits: P, OverwriteType } = require("discord.js");
+const { get_translator } = require("./i18n");
+const { reply_private } = require("./replies");
+const { private_flags } = require("./command_tools");
+
+// Change only Connect; unlock merges those bits back into the current overwrites.
+// In particular, unlocking a members-only hub must never grant @everyone access.
+function plan_lock(channel, room, restore) {
+  const entries = new Map(
+    [...channel.permissionOverwrites.cache.values()].map(o => [
+      o.id,
+      { id: o.id, type: o.type, allow: o.allow.bitfield, deny: o.deny.bitfield }
+    ])
+  );
+  const changes = [];
+  const state = e => ((e?.allow ?? 0n) & P.Connect ? 1 : (e?.deny ?? 0n) & P.Connect ? -1 : 0);
+  function set(id, type, value) {
+    const e = entries.get(id) ?? { id, type, allow: 0n, deny: 0n };
+    e.allow = (e.allow & ~P.Connect) | (value === 1 ? P.Connect : 0n);
+    e.deny = (e.deny & ~P.Connect) | (value === -1 ? P.Connect : 0n);
+    if (e.allow || e.deny) entries.set(id, e);
+    else entries.delete(id);
+  }
+  if (restore) {
+    for (const [id, type, before, locked] of JSON.parse(room.lock_state)) {
+      const e = entries.get(id);
+      if (state(e) === locked && (type !== OverwriteType.Role || channel.guild.roles.cache.has(id))) set(id, type, before);
+    }
+  } else {
+    function change(id, type, after) {
+      const before = state(entries.get(id));
+      if (before !== after) {
+        changes.push([id, type, before, after]);
+        set(id, type, after);
+      }
+    }
+    const bot = channel.guild.members.me;
+    const exceptions = new Set([room.owner_id, bot.id].filter(id => channel.permissionsFor(id)?.has(P.Connect)));
+    for (const e of [...entries.values()])
+      if (e.id !== room.guild_id && !exceptions.has(e.id) && state(e) === 1) change(e.id, e.type, -1);
+    change(room.guild_id, OverwriteType.Role, -1);
+    for (const id of exceptions) change(id, OverwriteType.Member, 1);
+  }
+  return { overwrites: [...entries.values()], snapshot: JSON.stringify(changes) };
+}
+
+const updating = new Set();
+async function manage_access(i, action, channel, room) {
+  const t = get_translator(i),
+    s = i.client.store;
+  if (updating.has(channel.id))
+    return reply_private(i, t("A room change is in progress.", "Perubahan kanal sedang berlangsung."));
+  if (action === "claim") {
+    if (channel.members.has(room.owner_id) || s.get_owned_lounge(i.guild.id, i.user.id))
+      return reply_private(
+        i,
+        t(
+          "The host must be absent and you must not already host a lounge.",
+          "Tuan rumah harus tidak ada dan kamu tidak boleh memiliki lounge lain."
+        )
+      );
+  } else if (room.owner_id !== i.user.id && !i.memberPermissions?.has(P.ManageChannels)) {
+    return reply_private(
+      i,
+      t("Only the host or staff can change room access.", "Hanya tuan rumah atau staf yang bisa mengubah akses.")
+    );
+  }
+  if ((action === "lock" && room.lock_state) || (action === "unlock" && !room.lock_state))
+    return reply_private(i, t("The room already has that access setting.", "Pengaturan akses kanal sudah sesuai."));
+  updating.add(channel.id);
+  try {
+    await i.deferReply(private_flags);
+    const edit_access = action !== "claim" || room.lock_state;
+    if (edit_access && !channel.permissionsFor(i.guild.members.me)?.has(P.ManageRoles)) {
+      return reply_private(i, t("Afterhours needs Manage Roles in this lounge to change access.",
+        "Afterhours perlu izin Kelola Peran di lounge ini untuk mengubah akses."));
+    }
+    // Confirm and transfer ownership before allowing the claimant to change any Discord overwrites.
+    if (action === "claim" && (!channel.members.has(i.user.id) || channel.members.has(room.owner_id)
+      || !s.claim_lounge(channel.id, i.guild.id, room.owner_id, i.user.id))) {
+      return reply_private(i, t("Room ownership changed; try again.", "Kepemilikan kanal berubah; coba lagi."));
+    }
+    if (edit_access) {
+      const locking = action === "lock",
+        plan = plan_lock(channel, room, !locking);
+      // Persist the recovery information before sending the Discord edit.
+      if (locking) s.set_lounge_lock(channel.id, plan.snapshot);
+      try {
+        await channel.permissionOverwrites.set(plan.overwrites, `Afterhours lounge ${action}`);
+      } catch (error) {
+        if (locking && error.status >= 400 && error.status < 500) s.set_lounge_lock(channel.id, null);
+        if (action === "claim") s.claim_lounge(channel.id, i.guild.id, i.user.id, room.owner_id);
+        throw error;
+      }
+      if (!locking) s.set_lounge_lock(channel.id, null);
+    }
+    if (action === "claim") {
+      return reply_private(
+        i,
+        t(
+          "You now host this lounge. Its original access rules apply.",
+          "Kamu sekarang menjadi tuan rumah. Aturan akses awal berlaku."
+        )
+      );
+    }
+    return reply_private(
+      i,
+      action === "lock"
+        ? t("Room locked. Current listeners can stay.", "Kanal dikunci. Pendengar saat ini bisa tetap tinggal.")
+        : t("Original room access restored.", "Akses awal kanal dipulihkan.")
+    );
+  } finally {
+    updating.delete(channel.id);
+  }
+}
+module.exports = { plan_lock, manage_access };

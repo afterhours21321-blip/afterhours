@@ -40,6 +40,7 @@ module.exports = {
       poll: create_poll(t("Should we try this suggestion?", "Apakah kita perlu mencoba saran ini?"),
         t(["Yes", "No", "Needs discussion"], ["Ya", "Tidak", "Perlu dibahas"]), 48)
     });
+    client.store.increment_count?.(guild.id,"polls");
     return interaction.editReply(t(`Suggestion posted: ${message.url}`, `Saran dikirim: ${message.url}`));
   }
 };

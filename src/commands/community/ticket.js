@@ -3,7 +3,7 @@ const { can_manage_category, create_ticket_panel, open_ticket, close_ticket } = 
 const { get_translator } = require("../../services/i18n");
 const { reply_private } = require("../../services/replies");
 
-module.exports = {
+module.exports = require("../../services/command_tools").extend_command({
   data: new slash_command_builder().setName("ticket").setDescription("Open or set up private support tickets")
     .addSubcommand(command => command.setName("setup").setDescription("Configure the ticket category and staff role (Manage Server)")
       .addChannelOption(option => option.setName("category").setDescription("Where private ticket channels are created")
@@ -53,4 +53,4 @@ module.exports = {
     return reply_private(interaction, t("Tickets are ready. Use `/ticket panel` to post the button for members.",
       "Tiket siap. Gunakan `/ticket panel` untuk menampilkan tombol bagi anggota."));
   }
-};
+}, require("../../features/ticket_desk"));

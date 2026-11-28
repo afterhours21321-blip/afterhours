@@ -1,4 +1,5 @@
 const { log_error } = require("./errors");
+const { is_quiet } = require("./clock");
 
 function configure_event_notifier(env, fetch_request = fetch) {
   const value = env.events_webhook_url?.trim();
@@ -29,7 +30,7 @@ function configure_event_notifier(env, fetch_request = fetch) {
 
 async function notify_event(client, guild_id, content) {
   const notifier = client.event_notifier;
-  if (!notifier || notifier.guild_id !== guild_id) return;
+  if (!notifier || notifier.guild_id !== guild_id || is_quiet(client.store?.get_settings?.(guild_id))) return;
 
   try {
     await notifier.send(content);

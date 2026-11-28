@@ -53,6 +53,10 @@ function create_roles_view(client, member, roles, notice, guild = member?.guild)
 
   if (!roles.length) return { embeds: [embed], components: [] };
 
+  const selected = roles.filter(role=>member.roles.cache.has(role.id));
+  embed.addFields({name:t("On your profile","Di profilmu"),value:selected.map(role=>`<@&${role.id}>`).join("  ·  ") || t("No interests selected yet.","Belum ada minat yang dipilih.")})
+    .setFooter({text:t(`${selected.length} of ${roles.length} selected   ·   Pick again to remove`,`${selected.length} dari ${roles.length} dipilih   ·   Pilih lagi untuk menghapus`)});
+
   const options = roles.map(role => {
     const has_role = member.roles.cache.has(role.id);
     const action = has_role ? "remove" : "add";

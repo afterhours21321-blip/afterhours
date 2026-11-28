@@ -4,6 +4,7 @@ const { create_poll, publish_poll } = require("../../services/polls");
 const { play_interaction } = require("../../services/music");
 const { create_themed_embed } = require("../../services/theme");
 const { get_translator } = require("../../services/i18n");
+const { extend_command } = require("../../services/command_tools");
 
 const nightcap_prompts = {
   cozy: [
@@ -33,7 +34,7 @@ const radio_stations = {
   rain: { name: "Rainy Window", query: "rain on window soft lofi instrumental one hour mix" }
 };
 
-module.exports = {
+module.exports = extend_command({
   data: new slash_command_builder()
     .setName("afterhours")
     .setDescription("Afterhours originals for the late-night crowd")
@@ -84,4 +85,4 @@ module.exports = {
 
     return interaction.reply({ embeds: [embed] });
   }
-};
+}, require("../../features/memory"));

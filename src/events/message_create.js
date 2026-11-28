@@ -3,7 +3,7 @@ const { play_track, run_music_action } = require("../services/music");
 const { get_translator } = require("../services/i18n");
 const { is_groq_chat_channel } = require("../handlers/groq_chat_handler");
 
-const command_prefix = "S!";
+const { is_quiet } = require("../services/clock");
 
 module.exports = {
   name: discord_events.MessageCreate,
@@ -11,6 +11,8 @@ module.exports = {
   async execute(message) {
     if (!message.inGuild() || message.author.bot || message.system || message.webhookId) return;
 
+    const settings = message.client.store.get_settings?.(message.guildId);
+    const command_prefix = settings?.prefix ?? "S!";
     if (message.content.startsWith(command_prefix)) {
       const [command_name, ...args] = message.content.slice(command_prefix.length).trim().split(/\s+/);
       if (command_name.toLowerCase() === "play") return message.reply(await play_track(message, args.join(" ")));
@@ -23,7 +25,7 @@ module.exports = {
 
     const { guildId: guild_id, author, client } = message;
     const result = client.store.award_xp(guild_id, author.id);
-    if (!result?.leveled_up) return;
+    if (!result?.leveled_up || is_quiet(settings)) return;
     const t = get_translator(message);
 
     return message.reply({

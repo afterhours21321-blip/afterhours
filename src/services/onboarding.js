@@ -9,6 +9,7 @@ const { get_role_error } = require("./member_roles");
 const { create_themed_embed } = require("./theme");
 const { get_translator } = require("./i18n");
 const { log_error } = require("./errors");
+const { is_quiet } = require("./clock");
 
 function onboarding_setup(t) {
   return t("Enable Server Members Intent in the Discord Developer Portal, set `enable_member_onboarding=true` in `.env`, and restart Afterhours.",
@@ -32,6 +33,8 @@ function create_welcome_view(guild, user, settings) {
   const embed = create_themed_embed(guild.client, t("Welcome", "Sambutan"), "mint")
     .setTitle(t(`Welcome to ${guild.name}!`, `Selamat datang di ${guild.name}!`))
     .setDescription(`<@${user.id}>\n\n${message}`)
+    .addFields({name:t("Find your people","Temukan teman"),value:"`/roles`  ·  `/events`",inline:true},
+      {name:t("Join the night shift","Mulai bersantai"),value:"`/play`  ·  `/icebreaker`",inline:true})
     .setFooter({ text: t(`${guild.memberCount.toLocaleString("en")} members · Start with /help`,
       `${guild.memberCount.toLocaleString("id-ID")} anggota · Mulai dengan /help`) });
   const avatar = user.displayAvatarURL?.({ size: 256 });
@@ -62,7 +65,7 @@ async function onboard_member(member) {
   }
 
   const welcome_channel = settings.welcome_channel_id && guild.channels.cache.get(settings.welcome_channel_id);
-  if (can_send_welcome(guild, welcome_channel)) await welcome_channel.send(create_welcome_view(guild, user, settings));
+  if (can_send_welcome(guild, welcome_channel) && !is_quiet(member.client.store.get_settings(guild.id))) await welcome_channel.send(create_welcome_view(guild, user, settings));
 }
 
 module.exports = { onboarding_setup, is_onboarding_enabled, can_send_welcome, create_welcome_view, onboard_member };

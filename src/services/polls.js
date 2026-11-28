@@ -55,6 +55,7 @@ async function publish_poll(interaction, poll) {
 
   await interaction.deferReply({ flags: message_flags.Ephemeral });
   const message = await interaction.channel.send({ poll });
+  interaction.client.store?.increment_count?.(interaction.guild.id,"polls");
   return interaction.editReply(t(`Poll posted: ${message.url}`, `Jajak pendapat dikirim: ${message.url}`));
 }
 

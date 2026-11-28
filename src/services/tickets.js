@@ -23,9 +23,10 @@ function can_manage_category(guild, category) {
 function create_ticket_panel(client, interaction) {
   const t = get_translator(interaction);
   const embed = create_themed_embed(client, t("Support", "Bantuan"), "blue")
-    .setTitle(t("Need a hand?", "Butuh bantuan?"))
-    .setDescription(t("Open a private ticket for help with Afterhours or a store order. Please don't share passwords, card details, or one-time codes.",
-      "Buka tiket privat untuk bantuan terkait Afterhours atau pesanan toko. Jangan bagikan kata sandi, detail kartu, atau kode sekali pakai."));
+    .setTitle(t("The support desk", "Meja bantuan"))
+    .setDescription(t("Need help with Afterhours or a store order? Open a ticket below and tell us what happened.","Perlu bantuan terkait Afterhours atau pesanan toko? Buka tiket lalu ceritakan masalahmu."))
+    .addFields({name:t("Who can see it?","Siapa yang bisa melihat?"),value:t("You and the support team.","Kamu dan tim bantuan."),inline:true},
+      {name:t("What to bring","Yang perlu disiapkan"),value:t("For orders, include the order ID.","Untuk pesanan, sertakan ID pesanan."),inline:true});
   const button = new button_builder().setCustomId(ticket_open_button).setStyle(button_style.Primary).setEmoji("🎫")
     .setLabel(t("Open ticket", "Buka tiket"));
   return { embeds: [embed], components: [new action_row_builder().addComponents(button)] };
@@ -37,7 +38,8 @@ function create_ticket_card(interaction, subject) {
   const embed = create_themed_embed(client, t("Support", "Bantuan"), "blue")
     .setTitle(t("Private support ticket", "Tiket bantuan privat"))
     .setDescription(t(`Welcome, <@${user.id}>. A staff member can help here. Closing the ticket archives the channel for staff.`,
-      `Selamat datang, <@${user.id}>. Staf dapat membantu di sini. Menutup tiket akan mengarsipkan kanal untuk staf.`));
+      `Selamat datang, <@${user.id}>. Staf dapat membantu di sini. Menutup tiket akan mengarsipkan kanal untuk staf.`))
+    .setFooter({text:t("Support desk   ·   Staff: /ticket claim or /ticket priority","Meja bantuan   ·   Staf: /ticket claim atau /ticket priority")});
   if (subject) embed.addFields({ name: t("Subject", "Topik"), value: escape_markdown(subject) });
   const button = new button_builder().setCustomId(ticket_close_button).setStyle(button_style.Danger)
     .setLabel(t("Close and archive", "Tutup dan arsipkan"));

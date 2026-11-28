@@ -8,7 +8,7 @@ const { reply_private } = require("../../services/replies");
 const { create_themed_embed } = require("../../services/theme");
 const { get_translator } = require("../../services/i18n");
 
-module.exports = {
+module.exports = require("../../services/command_tools").extend_command({
   data: new slash_command_builder()
     .setName("community")
     .setDescription("See server info or configure community features")
@@ -30,11 +30,12 @@ module.exports = {
       const channels = guild.channels.cache.filter(channel => !channel.isThread());
       const embed = create_themed_embed(client, t("Community", "Komunitas"), "mint")
         .setTitle(guild.name)
+        .setDescription(t("Your corner of Afterhours. Check the calendar for the next hangout.", "Ruang Afterhours-mu. Lihat kalender untuk acara berikutnya."))
         .addFields(
           { name: t("Members", "Anggota"), value: guild.memberCount.toLocaleString(t("en", "id-ID")), inline: true },
           { name: t("Channels", "Kanal"), value: channels.size.toLocaleString(t("en", "id-ID")), inline: true },
           { name: t("Created", "Dibuat"), value: `<t:${Math.floor(guild.createdTimestamp / 1000)}:D>`, inline: true }
-        );
+        ).setFooter({ text: `${client.store.get_settings(guild.id).timezone}   ·   /events   ·   /community milestones` });
 
       const icon = guild.iconURL();
       if (icon) embed.setThumbnail(icon);
@@ -57,4 +58,4 @@ module.exports = {
     client.store.set_suggestions_channel(guild.id, channel.id);
     return reply_private(interaction, t(`Suggestions will be posted in ${channel}.`, `Saran akan dikirim ke ${channel}.`));
   }
-};
+}, require("../../features/community"));

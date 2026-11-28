@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { MessageFlags: message_flags, PermissionFlagsBits: permissions, PermissionsBitField: permission_set } = require("discord.js");
-const { load_commands } = require("../src/handlers/command_handler");
+const { load_commands, shortcuts } = require("../src/handlers/command_handler");
 const { execute: on_interaction } = require("../src/events/interaction_create");
 const { execute: on_message } = require("../src/events/message_create");
 const { parse_choices } = require("../src/services/polls");
@@ -55,13 +55,20 @@ test("the command loader registers every slash command with valid snake_case nam
   const client = { commands: new Map() };
   load_commands(client);
 
-  assert.deepEqual([...client.commands.keys()].sort(), [
+  assert.deepEqual([...client.commands.values()].filter(c=>!c.shortcut).map(c=>c.data.name).sort(), [
     "afterhours", "avatar", "community", "compliment", "fun", "help", "leaderboard", "lounge", "music", "onboarding",
-    "play", "poll", "profile", "rank", "rep", "roles", "settings", "skip", "store", "suggest", "ticket"
+    "play", "poll", "profile", "rank", "rep", "roles", "settings", "skip", "social", "store", "suggest", "ticket"
   ]);
+  assert.ok(client.commands.size >= 45 && client.commands.size <= 100);
+  for (const [name,path] of Object.entries(shortcuts)) {
+    const [group,action] = path.split(" ");
+    const canonical = client.commands.get(group).data.toJSON().options.find(opt=>opt.name === action);
+    assert.deepEqual(client.commands.get(name).data.toJSON().options, canonical.options ?? []);
+  }
 
   function check_names(command) {
     assert.match(command.name, /^[a-z]+(?:_[a-z]+)*$/);
+    assert.ok((command.options?.length ?? 0) <= 25);
     for (const option of command.options ?? []) check_names(option);
   }
 

@@ -23,7 +23,8 @@ module.exports = {
         { name: "Total XP", value: xp.toLocaleString(locale), inline: true },
         { name: t("Server rank", "Peringkat server"), value: position ? `#${position}` : t("Unranked", "Belum ada peringkat"), inline: true },
         { name: t(`Progress to level ${level + 1}`, `Menuju level ${level + 1}`), value: `${progress_bar}  **${progress_xp.toLocaleString(locale)} / ${needed_xp.toLocaleString(locale)} XP**` }
-      );
+      ).setFooter({ text: t(`${(needed_xp-progress_xp).toLocaleString(locale)} XP to the next level   ·   /leaderboard xp`,
+        `${(needed_xp-progress_xp).toLocaleString(locale)} XP menuju level berikutnya   ·   /leaderboard xp`) });
 
     return interaction.reply({ embeds: [embed] });
   }

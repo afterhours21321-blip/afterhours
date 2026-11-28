@@ -1,6 +1,7 @@
 const { randomInt: random_int } = require("node:crypto");
 const { SlashCommandBuilder: slash_command_builder } = require("discord.js");
 const { get_translator } = require("../../services/i18n");
+const { card, send_card } = require("../../services/command_tools");
 
 const compliments = [
   ["The chat feels more welcoming when you're here.", "Obrolan terasa lebih hangat saat kamu hadir."],
@@ -19,6 +20,6 @@ module.exports = {
   async execute(interaction) {
     const recipient = interaction.options.getUser("member", true);
     const t = get_translator(interaction);
-    return interaction.reply(`💜 <@${recipient.id}>, ${t(...compliments[random_int(compliments.length)])}`);
+    return send_card(interaction,card(interaction,t("Postcards","Kartu pos"),t("A note for you","Pesan untukmu"),`<@${recipient.id}>\n\n${t(...compliments[random_int(compliments.length)])}`,"rose"));
   }
 };

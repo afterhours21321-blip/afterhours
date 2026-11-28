@@ -3,6 +3,9 @@ const { dirname } = require("node:path");
 const { DatabaseSync: database_sync } = require("node:sqlite");
 const { xp_per_message, xp_cooldown_ms, get_level_progress } = require("./levels");
 const { create_feature_store } = require("./feature_store");
+const { create_community_store } = require("./community_store");
+const { create_personal_store } = require("./personal_store");
+const { create_commerce_store } = require("./commerce_store");
 
 const reputation_cooldown_ms = 24 * 60 * 60 * 1000;
 
@@ -187,6 +190,7 @@ function create_store(database_path) {
 
   return {
     ...create_feature_store(database),
+    ...create_community_store(database), ...create_personal_store(database), ...create_commerce_store(database),
     award_xp,
     get_member_stats,
     get_leaderboard,

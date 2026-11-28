@@ -1,18 +1,20 @@
 const { EmbedBuilder: embed_builder } = require("discord.js");
 
 const colors = {
-  violet: 0xa78bfa,
-  blue: 0x7c9dff,
-  mint: 0x64d7bc,
-  gold: 0xf8bf75,
-  rose: 0xf0a1c4
+  violet: 0xac91ff,
+  blue: 0x80b7ff,
+  mint: 0x59d8bc,
+  gold: 0xffc477,
+  rose: 0xff95b5
 };
+const marks = { violet: "☾", blue: "◈", mint: "✧", gold: "✦", rose: "♡" };
 
 function create_themed_embed(client, label, tone = "violet") {
   const icon = client?.application?.iconURL?.({ size: 64 }) ?? client?.user?.avatarURL?.({ size: 64 });
-  const author = { name: `Afterhours › ${label}` };
+  const author = { name: `${marks[tone] ?? "☾"}  AFTERHOURS  /  ${label}` };
   if (icon) author.iconURL = icon;
-  return new embed_builder().setColor(colors[tone]).setAuthor(author);
+  return new embed_builder().setColor(colors[tone] ?? colors.violet).setAuthor(author)
+    .setFooter({ text: `☾  Afterhours   ·   ${label}` });
 }
 
 function create_progress_bar(value, total, width = 12) {

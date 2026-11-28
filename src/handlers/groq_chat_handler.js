@@ -6,7 +6,6 @@ const groq_endpoint = "https://api.groq.com/openai/v1/chat/completions";
 const default_model = "openai/gpt-oss-20b";
 const prompt_limit = 1200;
 const reply_limit = 1800;
-const member_cooldown_ms = 10_000;
 const request_window_ms = 60_000;
 const request_limit = 6;
 const waiting_limit = 2;
@@ -38,7 +37,7 @@ function build_system_message(default_language) {
     "Otherwise, match the language and script of the main request, including clear transliteration. For mixed-language messages, follow the main request and mix languages only when natural. Don't translate to English unless asked.",
     "Match the user's regional variety when they name it or their wording makes it clear. Use light local slang and familiar wording where it fits. If the variety isn't clear, use neutral casual wording in that language. Don't guess the user's country, force slang, or mix in a different region's slang.",
     `Use ${default_language} only when there is no clear language to follow, such as an emoji-only message. If you can't understand the request, ask for clarification instead of guessing.`,
-    "Respect requests for a different tone. For serious topics, be clear and respectful. Keep replies brief. You have no tools, server access, memory, or authority to manage users, roles, payments, or channels. Do not ask for passwords, keys, or private information, or repeat them if shared."
+    "Respect requests for a different tone. For serious topics, be clear and respectful. Keep replies brief. You have no chat history, tools, server access, or authority to manage users, roles, payments, or channels. Do not ask for passwords, keys, or private information, or repeat them if shared."
   ].join("\n");
 }
 
@@ -69,6 +68,7 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
   if (!key) return null;
   const model = env.groq_model?.trim() || default_model;
   const member_attempts = new Map();
+  const guild_attempts = new Map();
   const room_notices = new Map();
   const active_members = new Set();
   const waiting = [];
@@ -96,14 +96,15 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
     request_times = request_times.filter(request_time => time - request_time < request_window_ms);
   }
 
-  async function generate_reply(content, default_language) {
+  async function generate_reply(content, default_language, prefs) {
+    const preference_note = [prefs?.genre && `Favorite music genre: ${prefs.genre}.`, prefs?.style && `Preferred style: ${prefs.style}.`].filter(Boolean).join(" ");
     const response = await fetch_request(groq_endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         model,
         messages: [
-          { role: "system", content: build_system_message(default_language) },
+          { role: "system", content: build_system_message(default_language) + (preference_note ? `\nMember-selected preferences: ${preference_note} The current request takes precedence.` : "") },
           { role: "user", content: sanitize_prompt(content) }
         ],
         max_completion_tokens: 600,
@@ -145,7 +146,7 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
     void message.channel?.sendTyping?.().catch(() => {});
     let reply;
     try {
-      reply = await generate_reply(content, t("English", "Bahasa Indonesia"));
+      reply = await generate_reply(content, t("English", "Bahasa Indonesia"), message.client.store.memory?.(message.guildId,message.author.id));
     } catch (error) {
       rate_limited = error.status === 429;
       const delay = rate_limited ? error.retry_delay_ms ?? request_window_ms
@@ -180,17 +181,22 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
   async function handle_message(message) {
     if (!is_groq_chat_channel(message) || message.author.bot || message.system || message.webhookId || message.attachments?.size) return;
     const content = message.content.trim();
-    if (!content || /^[!/]/.test(content) || content.startsWith("S!")) return;
+    const settings = message.client.store.get_settings?.(message.guildId);
+    if (!content || /^[!/]/.test(content) || content.startsWith(settings?.prefix ?? "S!")) return;
 
     const time = now();
     const member_key = `${message.guildId}:${message.author.id}`;
-    expire_entries(member_attempts, time, member_cooldown_ms);
+    expire_entries(member_attempts, time, 3600000);
+    expire_entries(guild_attempts, time, 3600000);
     expire_entries(room_notices, time, notice_cooldown_ms);
     trim_request_window(time);
 
     const t = get_translator(message);
     if (time < blocked_until) return send_notice(message, paused_reply(t), time);
-    if (active_members.has(member_key) || member_attempts.has(member_key)) {
+    if (time - (guild_attempts.get(message.guildId) ?? -Infinity) < (settings?.ai_global_seconds ?? 0) * 1000) {
+      return send_notice(message, t("This server’s AI cooldown is active. Try again shortly.", "Jeda AI server masih aktif. Coba lagi sebentar."), time);
+    }
+    if (active_members.has(member_key) || time - (member_attempts.get(member_key) ?? -Infinity) < (settings?.ai_member_seconds ?? 10) * 1000) {
       return send_notice(message, t("One at a time. Give me a sec before sending another one.", "Satu-satu ya. Bentar dulu sebelum kirim lagi."), time);
     }
     if (secret_patterns.some(pattern => pattern.test(content))) {
@@ -211,6 +217,7 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
 
     member_attempts.set(member_key, time);
     active_members.add(member_key);
+    guild_attempts.set(message.guildId,time);
     return new Promise((resolve, reject) => {
       waiting.push({ message, content, queued_at: time, member_key, resolve, reject });
       void drain_queue();

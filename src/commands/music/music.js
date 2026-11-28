@@ -2,7 +2,7 @@ const { SlashCommandBuilder: slash_command_builder } = require("discord.js");
 const { RepeatMode: repeat_mode } = require("distube");
 const { execute_music_interaction } = require("../../services/music");
 
-module.exports = {
+module.exports = require("../../services/command_tools").extend_command({
   data: new slash_command_builder()
     .setName("music")
     .setDescription("See the queue and control playback")
@@ -33,8 +33,7 @@ module.exports = {
           { name: "Queue", value: repeat_mode.QUEUE }
         ))),
 
-  async execute(interaction) {
-    const action = interaction.options.getSubcommand();
+  async execute(interaction, action) {
     if (action === "queue") return execute_music_interaction(interaction, action, interaction.options.getInteger("page"));
     if (action === "jump") return execute_music_interaction(interaction, action, interaction.options.getInteger("position", true));
     if (action === "seek") return execute_music_interaction(interaction, action, interaction.options.getInteger("seconds", true));
@@ -42,4 +41,4 @@ module.exports = {
     if (action === "loop") return execute_music_interaction(interaction, action, interaction.options.getInteger("mode", true));
     return execute_music_interaction(interaction, action);
   }
-};
+}, require("../../features/music_library"));

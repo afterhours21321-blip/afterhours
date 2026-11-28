@@ -19,7 +19,9 @@ module.exports = {
     const embed = create_themed_embed(interaction.client, t("Social", "Sosial"), "rose")
       .setTitle(`${member?.displayName ?? user.displayName} · ${t("Avatar", "Foto profil")}`)
       .setImage(avatar);
-    const link = new button_builder().setStyle(button_style.Link).setLabel(t("Open image", "Buka gambar")).setURL(avatar);
+    const accent = interaction.client.store.profile(interaction.guildId, user.id).accent;
+    if (accent) embed.setColor(accent);
+    const link = new button_builder().setStyle(button_style.Link).setLabel(t("Open full size", "Buka ukuran penuh")).setURL(avatar);
 
     return interaction.reply({ embeds: [embed], components: [new action_row_builder().addComponents(link)] });
   }

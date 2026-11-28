@@ -7,10 +7,12 @@ function create_topics(t) {
   return {
     start: {
       label: t("Start here", "Mulai di sini"), emoji: "🌙", tone: "violet", title: t("Stay a little longer", "Santai lebih lama"),
-      description: t("Afterhours is a late-night place for music, conversation, and a bit of company. Pick a topic below to see what you can do.",
-        "Afterhours adalah tempat bersantai untuk mendengarkan musik, mengobrol, dan mencari teman. Pilih topik di bawah."),
-      fields: [{ name: t("Try something now", "Coba sekarang"), value: t("Play a track with `/play`, open a temporary voice room with `/lounge room`, or check `/rank`.",
-        "Putar lagu dengan `/play`, cari lounge suara via `/lounge room`, atau cek `/rank`.") }]
+      description: t("Welcome to the night shift. Pick a desk below, or start with one of these.","Selamat datang di Afterhours. Pilih bagian di bawah atau mulai dari sini."),
+      fields: [
+        { name: t("01   /   Listen", "01   /   Musik"), value:"`/play`\n`/favorites`",inline:true },
+        { name: t("02   /   Gather", "02   /   Berkumpul"), value:"`/events`\n`/lounge room`",inline:true },
+        { name: t("03   /   Play", "03   /   Bermain"), value:"`/trivia`\n`/wordchain`",inline:true }
+      ]
     },
     music: {
       label: t("Music", "Musik"), emoji: "🎧", tone: "blue", title: t("Take the aux", "Pilih musiknya"),
@@ -39,7 +41,7 @@ function create_topics(t) {
       description: t("Chat earns 20 XP, up to once a minute. Give someone a reputation point with `/rep`.",
         "Obrolan memberi 20 XP, maksimal sekali per menit. Berikan poin reputasi dengan `/rep`."),
       fields: [
-        { name: t("Your place here", "Peringkatmu"), value: "`/rank`, `/leaderboard`, `/profile`" },
+        { name: t("Your place here", "Peringkatmu"), value: "`/rank`, `/leaderboard xp`, `/leaderboard rep`, `/profile view`, `/profile customization`" },
         { name: t("Say something nice", "Berikan apresiasi"), value: t("`/compliment` sends appreciation. `/avatar` shows a member's profile picture.",
           "`/compliment` mengirim pujian. `/avatar` menampilkan foto profil anggota.") }
       ]
@@ -48,8 +50,17 @@ function create_topics(t) {
       label: t("Afterhours & fun", "Afterhours & hiburan"), emoji: "☕", tone: "rose", title: t("The late-night lounge", "Ruang santai malam"),
       description: t("Start a conversation with `/afterhours prompt`, check in with `/afterhours check_in`, or queue a mix with `/afterhours radio`.",
         "Mulai obrolan dengan `/afterhours prompt`, tanyakan kabar lewat `/afterhours check_in`, atau putar musik dengan `/afterhours radio`."),
-      fields: [{ name: t("Quick games", "Permainan singkat"), value: "`/fun eight_ball`, `/fun choose`, `/fun roll`" }]
+      fields: [{ name: t("At the game table", "Meja permainan"), value: t("Race the room in `/trivia`, invite a friend to `/wordchain`, or vote in `/would_you_rather`.","Ikuti balapan `/trivia`, tantang teman lewat `/wordchain`, atau pilih di `/would_you_rather`.") }]
     },
+    calendar:{ label:t("Events & birthdays","Acara & ulang tahun"),emoji:"🗓️",tone:"mint",title:t("The community calendar","Kalender komunitas"),
+      description:t("Use `/events` to find a gathering and RSVP on its card. Your birthday stays private unless you turn sharing on.","Gunakan `/events` untuk melihat acara dan RSVP pada kartunya. Ulang tahunmu privat kecuali kamu memilih berbagi."),
+      fields:[{name:t("Staff setup","Pengaturan staf"),value:"`/community timezone`  ·  `/community quiet_hours`  ·  `/community announcements`  ·  `/community event_create`"}] },
+    desk:{ label:t("Voice & support","Suara & bantuan"),emoji:"🎫",tone:"blue",title:t("Rooms & the support desk","Kanal & meja bantuan"),
+      description:t("Lounge controls work inside your temporary voice room. Ticket controls work in the private ticket channel.","Kontrol lounge digunakan dari kanal suara sementara. Kontrol tiket digunakan di kanal tiket privat."),
+      fields:[{name:t("Start here","Mulai di sini"),value:"`/lounge room`  ·  `/ticket open`"}] },
+    ai:{ label:t("AI & preferences","AI & preferensi"),emoji:"🌌",tone:"violet",title:t("Talk to Afterhours","Ngobrol dengan Afterhours"),
+      description:t("Use `/afterhours memory` to opt in, view or erase your genre and conversation style. Only those preferences and your current AI-room message are sent to Groq.","Pakai `/afterhours memory` untuk mengaktifkan, melihat, atau menghapus genre dan gaya obrolan. Hanya preferensi itu dan pesan di kanal AI yang dikirim ke Groq."),
+      fields:[{name:t("Staff setup","Pengaturan staf"),value:"`/settings ai_channel`  ·  `/settings ai_cooldown`"}] },
     store: {
       label: t("Store & settings", "Toko & pengaturan"), emoji: "🛍️", tone: "mint", title: t("Make it yours", "Sesuaikan Afterhours"),
       description: t("The store uses Midtrans sandbox. View `/store catalog` or open an IDR test checkout with `/store checkout`, including QRIS when enabled.",
@@ -81,14 +92,20 @@ function create_help_view(client, topic_key = "start", guild_id) {
   }
   const selected = Object.hasOwn(topics, topic_key) ? topic_key : "start";
   const topic = topics[selected];
+  const groups = { music:["music"],community:["onboarding"],calendar:["community"],desk:["lounge","ticket"],ai:["afterhours"],social:["profile","social","leaderboard"],lounge:["fun"],store:["store","settings"] };
+  for (const group of groups[selected] ?? []) {
+    const options = client.commands?.get(group)?.data.toJSON().options.filter(o=>o.type===1);
+    if (options?.length) topic.fields.push({name:`/${group}`,value:options.map(o=>`\`${o.name}\``).join("  ·  ")});
+  }
+  if (selected === "start" && client.commands?.size) topic.fields.push({name:t("In the command picker","Di menu perintah"),value:t(`**${client.commands.size}** slash commands. Choose a section to see its controls.`,`**${client.commands.size}** perintah slash. Pilih bagian untuk melihat kontrolnya.`)});
   const embed = create_themed_embed(client, t("Guide", "Panduan"), topic.tone)
     .setTitle(topic.title)
     .setDescription(topic.description)
     .addFields(topic.fields)
-    .setFooter({ text: t("Menu stuck? Run /help again or pick a topic in the command.", "Menu macet? Ulangi /help atau pilih topik langsung di perintah.") });
+    .setFooter({ text: `☾  ${t("Field guide","Buku panduan")}   ·   ${Object.keys(topics).indexOf(selected)+1} / ${Object.keys(topics).length}   ·   /help` });
   const menu = new select_menu_builder().setCustomId(help_menu_id).setPlaceholder(t("Explore Afterhours", "Jelajahi Afterhours"))
     .addOptions(Object.entries(topics).map(([value, entry]) => ({
-      value, label: entry.label, emoji: { name: entry.emoji }, default: value === selected
+      value, label: entry.label, description:entry.title, emoji: { name: entry.emoji }, default: value === selected
     })));
 
   return { embeds: [embed], components: [new action_row_builder().addComponents(menu)] };

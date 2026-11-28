@@ -54,11 +54,11 @@ function create_now_playing_embed(queue, client = queue.textChannel?.client) {
     : t("Night Shift Player · Refresh to update position", "Pemutar Night Shift · Perbarui untuk melihat posisi");
   const embed = create_themed_embed(client, t("Night Shift Player", "Pemutar Night Shift"), tone)
     .setTitle(title)
-    .setDescription(`**${format_track(song, t)}**\n${artist}`)
+    .setDescription(`**${format_track(song, t)}**\n-# ${artist}  ·  ${song.isLive ? "LIVE" : duration}`)
     .addFields(
       { name: t("Position", "Posisi"), value: `${timeline}${position}` },
       { name: t("Requested by", "Diminta oleh"), value: song.user ? `<@${song.user.id}>` : t("Unknown", "Tidak diketahui"), inline: true },
-      { name: t("Playback", "Pemutaran"), value: `Volume: ${queue.volume}%\n${t("Loop", "Ulangi")}: ${get_loop_name(t, queue.repeatMode)}`, inline: true },
+      { name: t("Mix", "Setelan"), value: `🔊 ${queue.volume}%  ·  ↻ ${get_loop_name(t, queue.repeatMode)}`, inline: true },
       { name: t("Voice", "Kanal suara"), value: queue.voice.channelId ? `<#${queue.voice.channelId}>` : t("Not connected", "Tidak terhubung"), inline: true },
       { name: t(`Up next · ${queue.songs.length - 1} queued`, `Berikutnya · ${queue.songs.length - 1} dalam antrean`),
         value: up_next ? format_track(up_next, t) : t("Nothing queued", "Tidak ada antrean") }
@@ -108,11 +108,12 @@ function create_panel_rows(queue) {
     new button_builder().setCustomId("music_stop").setLabel(t("Stop", "Berhenti")).setEmoji("⏹️").setStyle(button_style.Danger)
   );
   const tools = new action_row_builder().addComponents(
-    new button_builder().setCustomId("music_queue").setLabel(t("Queue", "Antrean")).setStyle(button_style.Secondary),
-    new button_builder().setCustomId("music_refresh").setLabel(t("Refresh", "Perbarui")).setStyle(button_style.Secondary)
+    new button_builder().setCustomId("music_queue").setLabel(t("Queue", "Antrean")).setEmoji("🎶").setStyle(button_style.Secondary),
+    new button_builder().setCustomId("music_refresh").setLabel(t("Refresh", "Perbarui")).setEmoji("🔄").setStyle(button_style.Secondary)
   );
   const url = get_track_url(queue.songs[0]);
-  if (url) tools.addComponents(new button_builder().setStyle(button_style.Link).setLabel(t("Open on YouTube", "Buka di YouTube")).setURL(url));
+  if (url) tools.addComponents(new button_builder().setCustomId("music_favorite").setStyle(button_style.Secondary).setLabel(t("Favorite","Favorit")).setEmoji("💜"),
+    new button_builder().setStyle(button_style.Link).setLabel(t("Open on YouTube", "Buka di YouTube")).setURL(url));
 
   return [controls, tools];
 }
@@ -158,7 +159,9 @@ function refresh_music_panel(queue) {
       const message = panel.message;
       panel.message = null;
       const t = get_panel_translator(queue);
-      await message.edit({ content: t("🌙 This Afterhours queue has ended.", "🌙 Antrean Afterhours ini telah selesai."), embeds: [], components: [] });
+      const ended = create_themed_embed(queue.textChannel?.client,"Night Shift","blue").setTitle(t("Off air", "Siaran selesai"))
+        .setDescription(t("The queue has ended. Start the next set with `/play`.","Antrean berakhir. Mulai sesi berikutnya dengan `/play`."));
+      await message.edit({ embeds: [ended], components: [] });
       return false;
     }
 

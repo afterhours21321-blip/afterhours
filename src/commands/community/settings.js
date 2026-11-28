@@ -2,7 +2,7 @@ const { PermissionFlagsBits: permissions, SlashCommandBuilder: slash_command_bui
 const { get_translator } = require("../../services/i18n");
 const { reply_private } = require("../../services/replies");
 
-module.exports = {
+module.exports = require("../../services/command_tools").extend_command({
   data: new slash_command_builder().setName("settings").setDescription("Change Afterhours settings for this server")
     .setDefaultMemberPermissions(permissions.ManageGuild)
     .addSubcommand(command => command.setName("language").setDescription("Switch Afterhours between English and Indonesian")
@@ -35,4 +35,4 @@ module.exports = {
       "Banner musik disimpan. Tekan Perbarui pada panel aktif untuk melihatnya.") : t("The music panel will use track artwork again.",
       "Panel musik akan kembali menampilkan sampul lagu."));
   }
-};
+}, require("../../features/settings"));

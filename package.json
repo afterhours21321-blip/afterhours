@@ -13,6 +13,8 @@
   "dependencies": {
     "@discordjs/opus": "^0.11.0",
     "@distube/youtube": "^1.1.0",
+    "@js-temporal/polyfill": "^0.5.1",
+    "an-array-of-english-words": "^2.0.0",
     "discord.js": "^14.28.1",
     "distube": "^5.2.3",
     "dotenv": "^16.0.0"

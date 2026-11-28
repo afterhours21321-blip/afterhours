@@ -96,7 +96,7 @@ function explain_music_error(error, t, fallback) {
   return fallback;
 }
 
-async function play_track(source, query, station) {
+async function play_track(source, query, station, playlist) {
   const { client, guild, channel } = source;
   const t = get_translator(source);
   const distube = client.distube;
@@ -122,7 +122,9 @@ async function play_track(source, query, station) {
   const metadata = { station };
   pending_plays.add(guild_id);
   try {
-    await distube.play(voice_channel, track_query, {
+    const input = playlist ? await distube.createCustomPlaylist(playlist.urls, { member, metadata, name:playlist.name, parallel:false }) : track_query;
+    if (playlist && member.voice.channelId !== voice_channel.id) return t("You left the voice channel while the playlist loaded.","Kamu meninggalkan kanal suara saat daftar putar dimuat.");
+    await distube.play(voice_channel, input, {
       textChannel: channel?.isSendable() ? channel : undefined,
       member,
       metadata
@@ -170,13 +172,19 @@ async function run_music_action(source, action, value, panel_id) {
   const voice_id = get_queue_voice_id(guild, queue);
   const in_voice = voice_id && member?.voice?.channelId === voice_id;
 
-  if (["queue", "now_playing", "status", "refresh_panel"].includes(action)) {
+  if (["queue", "now_playing", "status", "refresh_panel", "favorite"].includes(action)) {
     const user = source.user ?? source.author;
     if (!in_voice && !queue.voice.channel?.permissionsFor(user)?.has(permissions.ViewChannel)) {
       return t("Join my voice channel to see what's playing.", "Masuk ke kanal suara saya untuk melihat lagu yang diputar.");
     }
 
     if (action === "refresh_panel") return request_music_refresh(queue, Date.now(), t);
+    if (action === "favorite") {
+      const song = queue.songs[0], url = normalize_music_query(song.url ?? "");
+      if (!url?.startsWith("https://www.youtube.com/watch?v=")) return t("No saveable track here.","Tidak ada lagu yang bisa disimpan.");
+      return client.store.save_favorite(guild.id,user.id,url,(song.name || url).slice(0,100))
+        ? t("Saved to `/music favorites`.","Disimpan di `/music favorites`.") : t("Already saved or your shelf is full.","Sudah tersimpan atau rak penuh.");
+    }
     if (action === "queue") return { embeds: [create_queue_embed(queue, value, client)] };
     if (action === "status") return { embeds: [create_status_embed(queue, client)] };
     return { embeds: [create_now_playing_embed(queue, client)] };
