@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { ChannelType: C, Collection, PermissionFlagsBits: P, PermissionsBitField } = require("discord.js");
 const { create_store } = require("../src/services/store");
 const { setup_layout } = require("../src/services/server_layout");
-const { announce_release } = require("../src/services/releases");
+const { announce_release, start_release_probe } = require("../src/services/releases");
 const { execute: voice_event } = require("../src/events/lounge_voice_update");
 const { cleanup_empty_lounge, recover_lounges } = require("../src/services/lounge");
 const { open_ticket } = require("../src/services/tickets");
@@ -185,4 +185,30 @@ test("release posts respect quiet hours, retry errors, and deduplicate concurren
   f.client.store = empty;
   await announce_release(f.guild, at + 7200000);
   assert.equal(f.posts.length, 1);
+});
+
+test("the Railway release receipt uses one real check result and never reports a failed check as successful", async ctx => {
+  ctx.mock.method(console, "warn", () => {});
+  const client = {};
+  let calls = 0,
+    finish;
+  const pending = new Promise(resolve => {
+    finish = resolve;
+  });
+  const check = async query => {
+    calls++;
+    assert.equal(query, "mimpi yang sempurna");
+    await pending;
+    throw Object.assign(new Error(), { code: "BOT_CHECK" });
+  };
+  const first = start_release_probe(client, check),
+    again = start_release_probe(client, check);
+  assert.equal(first, again);
+  assert.equal(first.pending, true);
+  finish();
+  await first.done;
+  assert.equal(calls, 1);
+  assert.equal(first.pending, false);
+  assert.equal(first.failure, "BOT_CHECK");
+  assert.equal(first.result, undefined);
 });

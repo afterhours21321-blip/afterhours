@@ -1,6 +1,6 @@
 {
   "name": "afterhours",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "a chill discord hangout",
   "main": "index.js",
   "scripts": {

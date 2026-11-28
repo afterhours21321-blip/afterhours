@@ -8,8 +8,18 @@ const { create_themed_embed } = require("./theme");
 const { get_translator } = require("./i18n");
 const { is_quiet } = require("./clock");
 const { guild_post } = require("./guild_posts");
+const { check_music } = require("./music_probe");
+const { diagnostic } = require("./playback_health");
 
 const notes = {
+  "1.1.2": [
+    [
+      "Music on Railway",
+      "Musik di Railway",
+      "The deployment includes FFmpeg and yt-dlp. Song titles use the packaged reader first, and repeating a pending request adds the track only once.",
+      "Deployment menyertakan FFmpeg dan yt-dlp. Pencarian lagu memakai pembaca bawaan, dan permintaan yang diulang saat dimuat hanya ditambahkan sekali."
+    ]
+  ],
   "1.1.1": [
     [
       "Music playback",
@@ -61,6 +71,35 @@ const build = process.env.afterhours_release_id?.trim();
 const release_version = `${version}+${build && /^[\w.-]{1,64}$/.test(build) ? build : runtime_build()}`;
 const key = `release:${release_version}`;
 const marker = `Afterhours release · ${release_version}`;
+const probe_by_client = new WeakMap();
+
+function start_release_probe(client, run = check_music) {
+  let state = probe_by_client.get(client);
+  if (!state) {
+    state = { pending: true };
+    probe_by_client.set(client, state);
+    state.done = Promise.resolve()
+      .then(() => run("mimpi yang sempurna", { search: true }))
+      .then(
+        result => {
+          state.result = result;
+          console.log(
+            `Railway release audio check: ${result.reader} · ${result.id} · ${result.bytes} PCM bytes · peak ${result.peak}`
+          );
+        },
+        error => {
+          const failed = diagnostic(error);
+          state.failure = failed.code ?? failed.kind;
+          console.warn(`Railway release audio check failed: ${state.failure}`);
+        }
+      )
+      .finally(() => {
+        state.pending = false;
+      });
+  }
+  return state;
+}
+
 function update_channel(guild, cfg) {
   if (cfg.updates_disabled) return null;
   if (cfg.updates_channel_id) return guild.channels.cache.get(cfg.updates_channel_id) ?? null;
@@ -77,6 +116,11 @@ async function announce_release(guild, now = Date.now()) {
     channel = update_channel(guild, cfg);
   if (!channel || !channel.isSendable()) return "unconfigured";
   if (is_quiet(cfg, now)) return "quiet";
+  const probe =
+    version === "1.1.2" && process.env.RAILWAY_DEPLOYMENT_ID && guild.client.distube
+      ? start_release_probe(guild.client)
+      : null;
+  if (probe?.pending) return "checking_audio";
   const t = get_translator(guild);
   const embed = create_themed_embed(guild.client, t("Release notes", "Catatan rilis"), "mint")
     .setTitle(`Afterhours ${version}`)
@@ -99,6 +143,21 @@ async function announce_release(guild, now = Date.now()) {
   for (const [en, id, body, translation] of entries) {
     embed.addFields({ name: t(en, id), value: t(body, translation) });
   }
+  if (probe) {
+    const result = probe.result;
+    embed.addFields({
+      name: t("Railway playback check", "Pemeriksaan audio Railway"),
+      value: result
+        ? t(
+            `Title search → ${result.reader} → FFmpeg: ${result.bytes} bytes of non-silent stereo PCM for \`${result.id}\`.`,
+            `Pencarian judul → ${result.reader} → FFmpeg: ${result.bytes} byte PCM stereo dengan suara untuk \`${result.id}\`.`
+          )
+        : t(
+            `The deployment could not decode the test track (\`${probe.failure}\`).`,
+            `Deployment gagal membaca audio lagu uji (\`${probe.failure}\`).`
+          )
+    });
+  }
   const post = await guild_post(
     guild,
     channel,
@@ -110,4 +169,4 @@ async function announce_release(guild, now = Date.now()) {
   store.save_post(guild.id, `version:${version}`, post.channel, post.message);
   return "delivered";
 }
-module.exports = { update_channel, announce_release, release_version };
+module.exports = { update_channel, announce_release, release_version, start_release_probe };

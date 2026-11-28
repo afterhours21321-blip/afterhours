@@ -15,7 +15,10 @@ module.exports = {
     const command_prefix = settings?.prefix ?? "S!";
     if (message.content.startsWith(command_prefix)) {
       const [command_name, ...args] = message.content.slice(command_prefix.length).trim().split(/\s+/);
-      if (command_name.toLowerCase() === "play") return message.reply(await play_track(message, args.join(" ")));
+      if (command_name.toLowerCase() === "play") {
+        void message.channel?.sendTyping?.().catch(() => {});
+        return message.reply(await play_track(message, args.join(" ")));
+      }
       if (command_name.toLowerCase() === "skip") return message.reply(await run_music_action(message, "skip"));
       return;
     }

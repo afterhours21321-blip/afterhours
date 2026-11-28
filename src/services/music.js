@@ -15,7 +15,8 @@ const { log_error } = require("./errors");
 const health = require("./playback_health");
 const { voice_occupants } = require("./guild_resources");
 
-const pending_plays = new Set();
+const pending_plays = new Map();
+const max_pending_plays = 5;
 const stopping_queues = new WeakMap();
 const youtube_hosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"]);
 const music_errors = new Map([
@@ -98,16 +99,19 @@ function explain_music_error(error, t, fallback) {
   return fallback;
 }
 
-async function play_track(source, query, station, playlist) {
+async function load_track(source, track_query, station, playlist, expected_voice, signal) {
   const { client, guild, channel } = source;
   const t = get_translator(source);
   const distube = client.distube;
+  const cancelled = t("This music request was stopped.", "Permintaan musik ini dihentikan.");
+  if (signal.aborted) return cancelled;
   const member = get_member(source);
   const voice_channel = member?.voice?.channel;
 
   if (!voice_channel || voice_channel.type !== channel_type.GuildVoice) {
     return t("Join a voice channel (not a Stage channel) to play music.", "Masuk ke kanal suara (bukan Stage) untuk memutar musik.");
   }
+  if (voice_channel.id !== expected_voice) return t("You left the original voice room before this request started.", "Kamu sudah keluar dari kanal suara awal sebelum permintaan ini diproses.");
 
   const guild_id = guild.id;
   const voice_id = get_queue_voice_id(guild, distube.getQueue(guild_id));
@@ -117,19 +121,16 @@ async function play_track(source, query, station, playlist) {
       "Saya tidak dapat masuk atau berbicara di kanal itu. Periksa izin Hubungkan dan Bicara serta kapasitas kanal.");
   }
 
-  const track_query = normalize_music_query(query);
-  if (!track_query) return t("Enter a song name or a supported YouTube video or playlist link.", "Masukkan nama lagu atau tautan video atau daftar putar YouTube.");
-  if (pending_plays.has(guild_id)) return t("I'm loading another track for this server. Try again in a moment.", "Saya sedang memuat lagu lain untuk server ini. Coba lagi sebentar.");
-
   const metadata = { station };
   const request = {};
   health.pending.set(metadata, request);
-  pending_plays.add(guild_id);
   try {
-    const search = !playlist && !track_query.startsWith("https://www.youtube.com/") && distube.plugins?.find(plugin => plugin.searchPlayable);
+    const reader = distube.plugins?.find(plugin => plugin.searchPlayable);
     const input = playlist ? await distube.createCustomPlaylist(playlist.urls, { member, metadata, name:playlist.name, parallel:false })
-      : search ? await search.searchPlayable(track_query, { member, metadata }) : track_query;
-    if ((playlist || search) && member.voice.channelId !== voice_channel.id) return t("You left the voice channel while the music loaded.","Kamu meninggalkan kanal suara saat musik dimuat.");
+      : !reader ? track_query : track_query.startsWith("https://www.youtube.com/") ? await reader.resolve(track_query, {member, metadata}, signal)
+        : await reader.searchPlayable(track_query, {member, metadata}, signal);
+    if (signal.aborted) return cancelled;
+    if ((playlist || reader) && member.voice.channelId !== voice_channel.id) return t("You left the voice channel while the music loaded.","Kamu meninggalkan kanal suara saat musik dimuat.");
     const active_voice = get_queue_voice_id(guild, distube.getQueue(guild_id));
     if (active_voice && active_voice !== voice_channel.id) return t("Join my voice channel to add a track.", "Masuk ke kanal suara saya untuk menambahkan lagu.");
     await distube.play(voice_channel, input, {
@@ -137,6 +138,7 @@ async function play_track(source, query, station, playlist) {
       member,
       metadata
     });
+    if (signal.aborted) return cancelled;
 
     const queue = distube.getQueue(guild_id);
     if (!queue?.songs.length) return t(...health.advice[(request.failure ?? health.remember(guild_id, {})).kind]);
@@ -154,13 +156,51 @@ async function play_track(source, query, station, playlist) {
     return added.length === 1 ? t(`🎵 Added ${track}.`, `🎵 ${track} ditambahkan.`)
       : t(`🎵 Added ${added.length} tracks from the playlist.`, `🎵 ${added.length} lagu dari daftar putar ditambahkan.`);
   } catch (error) {
+    if (signal.aborted) return cancelled;
     const failure = request.failure ?? health.remember(guild_id, error);
     return explain_music_error(error, t, t(...health.advice[failure.kind]));
   } finally {
     health.pending.delete(metadata);
-    pending_plays.delete(guild_id);
-    leave_if_idle(distube, guild_id);
   }
+}
+
+async function play_track(source, query, station, playlist) {
+  const {guild, client} = source, t = get_translator(source);
+  const member = get_member(source), voice = member?.voice?.channel;
+  if (!voice || voice.type !== channel_type.GuildVoice) return t("Join a voice channel (not a Stage channel) to play music.", "Masuk ke kanal suara (bukan Stage) untuk memutar musik.");
+  const current = get_queue_voice_id(guild, client.distube.getQueue(guild.id));
+  if (current && current !== voice.id) return t("Join my voice channel to add a track.", "Masuk ke kanal suara saya untuk menambahkan lagu.");
+  const track_query = normalize_music_query(query);
+  if (!track_query) return t("Enter a song name or a supported YouTube video or playlist link.", "Masukkan nama lagu atau tautan video atau daftar putar YouTube.");
+
+  const key = JSON.stringify([voice.id, (source.user ?? source.author).id, station, playlist?.urls ??
+    (track_query.startsWith("https://") ? track_query : track_query.toLowerCase().replace(/\s+/g," "))]);
+  let state = pending_plays.get(guild.id);
+  if (!state) {
+    state = { tail:Promise.resolve(), jobs:new Map() };
+    pending_plays.set(guild.id, state);
+  }
+  if (state.jobs.has(key)) return state.jobs.get(key).promise;
+  if (state.jobs.size >= max_pending_plays) return t("Five different requests are already waiting for this server.", "Sudah ada lima permintaan berbeda yang menunggu di server ini.");
+  const controller = new AbortController();
+  const job = state.tail.then(() => load_track(source, track_query, station, playlist, voice.id, controller.signal)).finally(() => {
+    state.jobs.delete(key);
+    if (!state.jobs.size) {
+      pending_plays.delete(guild.id);
+      leave_if_idle(client.distube, guild.id);
+    }
+  });
+  state.jobs.set(key, {promise:job, voice:voice.id, controller});
+  state.tail = job.catch(() => {});
+  return job;
+}
+
+function cancel_requests(guild_id, voice_id) {
+  let count = 0;
+  for (const item of pending_plays.get(guild_id)?.jobs.values() ?? []) {
+    if (item.voice === voice_id && !item.controller.signal.aborted) {item.controller.abort();count++;}
+  }
+  return count;
 }
 
 async function play_interaction(interaction, query, station) {
@@ -175,6 +215,9 @@ async function run_music_action(source, action, value, panel_id) {
   if (panel_id && (!queue || !is_current_panel(queue, panel_id))) {
     return t("That panel belongs to a finished session. Use `/music now_playing` to see the current track.",
       "Sesi untuk panel itu sudah selesai. Gunakan `/music now_playing` untuk melihat lagu saat ini.");
+  }
+  if (action === "stop" && !queue?.songs.length && cancel_requests(guild.id, get_member(source)?.voice?.channelId)) {
+    return t("Stopped pending requests for your voice room.","Permintaan tertunda di kanal suaramu dihentikan.");
   }
   if (!queue?.songs.length || queue.stopped) return action === "status" ? health.status(client, guild.id, t)
     : t("Nothing is playing right now. Try `/play`.", "Tidak ada lagu yang diputar. Coba `/play`.");
@@ -226,6 +269,8 @@ async function run_music_action(source, action, value, panel_id) {
       return action === "previous" ? t(`⏮️ Back to ${track}.`, `⏮️ Kembali ke ${track}.`) : t(`⏭️ Skipped to ${track}.`, `⏭️ Melompat ke ${track}.`);
     }
     if (action === "stop") {
+      cancel_requests(guild.id,voice_id);
+      for (const plugin of client.distube.plugins ?? []) plugin.cancel_loading?.(guild.id);
       await stop_music_queue(queue);
       return t("⏹️ Stopped playback and cleared the queue.", "⏹️ Pemutaran dihentikan dan antrean dikosongkan.");
     }

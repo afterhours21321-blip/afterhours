@@ -14,8 +14,8 @@ const advice = {
     "YouTube menolak pemutaran dari host bot ini. Coba lagi nanti."
   ],
   extractor: [
-    "The music reader couldn’t prepare YouTube’s player. Try the song title instead of its link; `/music status` has the diagnostic.",
-    "Pembaca musik gagal memuat pemutar YouTube. Coba judul lagu alih-alih tautannya; lihat diagnostik di `/music status`."
+    "The YouTube reader could not open this track. `/music status` shows which reader failed.",
+    "Pembaca YouTube gagal membuka lagu ini. `/music status` menampilkan pembaca yang bermasalah."
   ],
   backup_limit: [
     "This recording is too large for the backup reader. Try a shorter version or search by title.",
@@ -26,8 +26,8 @@ const advice = {
     "Pembaca cadangan sedang dipakai untuk lagu lain. Coba lagi setelah salah satunya selesai."
   ],
   backup_failed: [
-    "The backup reader couldn’t load this recording. Staff can check yt-dlp with `npm run music:check` on the bot host.",
-    "Pembaca cadangan gagal memuat rekaman ini. Staf bisa memeriksa yt-dlp dengan `npm run music:check` di host bot."
+    "yt-dlp could not load the recording on this host. `/music status` has the diagnostic.",
+    "yt-dlp gagal memuat rekaman di host ini. Lihat diagnostik di `/music status`."
   ],
   format: [
     "YouTube returned no playable audio for this recording. Try another version.",
@@ -78,15 +78,28 @@ function classify(error) {
   if (["NO_FORMAT", "NO_STREAM_URL", "UNPLAYABLE_FORMATS", "CANNOT_GET_STREAM_URL"].includes(code)) return "format";
   if (["NOT_FOUND", "NOT_STARTED", "UNAVAILABLE_VIDEO"].includes(code)) return "unavailable";
   if (code === "NO_RESULT") return "search";
-  if (code.startsWith("FFMPEG_")) return "ffmpeg";
+  if (code.startsWith("FFMPEG_") || code === "SILENT_SAMPLE") return "ffmpeg";
   if (code.startsWith("VOICE_")) return "voice";
   if (code === "ENCRYPTION_LIBRARIES_MISSING" || /(?:opus|dave protocol|encryption package)/i.test(error?.message || ""))
     return "codec";
-  return code === "REQUEST_FAILED" || is_connection_error(error) ? "network" : "other";
+  return code === "REQUEST_FAILED" || code === "SOURCE_TIMEOUT" || is_connection_error(error) ? "network" : "other";
 }
 function diagnostic(error) {
   const kind = classify(error);
-  if (kind !== "extractor") return { kind };
+  if (kind !== "extractor")
+    return {
+      kind,
+      ...([
+        "BACKUP_MISSING",
+        "BACKUP_FAILED",
+        "BOT_CHECK",
+        "SOURCE_TIMEOUT",
+        "NO_FORMAT",
+        "UNAVAILABLE_VIDEO",
+        "RESTRICTED_VIDEO",
+        "SILENT_SAMPLE"
+      ].includes(error?.code) && { code: error.code })
+    };
   const text = error.message ?? "";
   const player = /\bplayer\s+([a-f\d]{8})\b/i.exec(text)?.[1];
   const backup = ["missing", "failed"].includes(error.backup_state) ? error.backup_state : null;

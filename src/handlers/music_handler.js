@@ -3,7 +3,7 @@ const { YouTubePlugin: youtube_plugin, YouTubeSong } = require("@distube/youtube
 const { chooseFormat, Quality, parseVideoId, parsePlaylistId } = require("@distube/ytdl-core");
 const { create_audio_source } = require("../services/audio_source");
 const { diagnostic, source_errors } = require("../services/playback_health");
-const { backup_recording } = require("../services/youtube_backup");
+const { backup_recording, search_recordings } = require("../services/youtube_backup");
 const { setTimeout: wait } = require("node:timers/promises");
 
 const search_limit = 4;
@@ -28,6 +28,12 @@ const access_failures = new Set([
 ]);
 function denied(error) {
   return access_failures.has(error?.code) || error?.attempts?.some(attempt => access_failures.has(attempt.code));
+}
+
+function configured_reader(env = process.env) {
+  const mode = env.music_reader?.trim().toLowerCase();
+  if (mode === "auto" || mode === "yt-dlp") return mode;
+  return env.RAILWAY_PROJECT_ID || env.RAILWAY_DEPLOYMENT_ID ? "yt-dlp" : "auto";
 }
 
 async function prime_recording(media, signal) {
@@ -55,6 +61,8 @@ class buffered_youtube_plugin extends youtube_plugin {
   prepared = new Map();
   loading = new Map();
   backup = backup_recording;
+  native_search = search_recordings;
+  recording_reader = configured_reader();
 
   async primary(id, options, signal) {
     const info = await this.ytdl.getInfo(id, { signal });
@@ -110,6 +118,14 @@ class buffered_youtube_plugin extends youtube_plugin {
   }
 
   async exact(id, options, signal) {
+    if (this.recording_reader === "yt-dlp") {
+      try {
+        return await this.backup_entry(id, options, signal);
+      } catch (error) {
+        if (error.code !== "LIVE_SOURCE" && error.code !== "BACKUP_LIMIT") throw error;
+        return this.primary(id, options, signal);
+      }
+    }
     try {
       return await this.primary(id, options, signal);
     } catch (error) {
@@ -128,15 +144,31 @@ class buffered_youtube_plugin extends youtube_plugin {
     return entry.song;
   }
 
-  async resolve(url, options) {
+  async resolve(url, options, cancel) {
     const id = parseVideoId(url);
     if (!id || parsePlaylistId(url)) return super.resolve(url, options);
-    return this.cache(await this.exact(id, options, AbortSignal.timeout(45000)));
+    const deadline = AbortSignal.timeout(45000);
+    return this.cache(await this.exact(id, options, cancel ? AbortSignal.any([cancel, deadline]) : deadline));
   }
 
-  async searchPlayable(query, options) {
-    const signal = AbortSignal.timeout(60000),
-      search_signal = AbortSignal.timeout(35000);
+  async searchPlayable(query, options, cancel = new AbortController().signal) {
+    if (this.recording_reader === "yt-dlp") {
+      const signal = AbortSignal.any([cancel, AbortSignal.timeout(75000)]);
+      const ids = await this.native_search(query, signal);
+      let last_error;
+      for (const id of ids) {
+        signal.throwIfAborted();
+        try {
+          return this.cache(await this.exact(id, options, signal));
+        } catch (error) {
+          if (!candidate_failures.has(error.code) || denied(error)) throw error;
+          last_error = error;
+        }
+      }
+      throw last_error ?? new DisTubeError("NO_RESULT", query);
+    }
+    const signal = AbortSignal.any([cancel, AbortSignal.timeout(60000)]),
+      search_signal = AbortSignal.any([signal, AbortSignal.timeout(35000)]);
     const hits = await this.ytdl.search(query, { limit: search_limit, signal: search_signal });
     const ids = [...new Set(hits.map(hit => hit.id).filter(id => /^[\w-]{11}$/.test(id)))].slice(0, search_limit);
     let first_solver_failure, last_error;
@@ -227,6 +259,7 @@ class buffered_youtube_plugin extends youtube_plugin {
 function create_music_handler(client) {
   const plugin = new buffered_youtube_plugin();
   plugin.read_ahead = process.env.enable_music_read_ahead?.trim().toLowerCase() !== "false";
+  console.log(`Music recording reader: ${plugin.recording_reader}`);
   const player = new music_player(client, {
     plugins: [plugin],
     savePreviousSongs: true,
@@ -247,4 +280,4 @@ function create_music_handler(client) {
   return player;
 }
 
-module.exports = { create_music_handler, buffered_youtube_plugin };
+module.exports = { create_music_handler, buffered_youtube_plugin, configured_reader };

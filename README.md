@@ -10,6 +10,8 @@ A Discord music bot and late-night hangout for listening parties, games and comm
 4. Give the bot **View Channel**, **Send Messages**, **Read Message History**, and **Embed Links** where it should respond, **Send Polls** where it should post polls, and **Connect** and **Speak** in voice channels. Grant **Attach Files** for ticket transcript exports and **Send Messages in Threads** for thread activity.
 5. Run `npm start`, then try `/help` in Discord.
 
+**Railway:** A push to the connected branch builds the root `Dockerfile` using `railway.json`. The image installs FFmpeg and a checksum-pinned yt-dlp release, checks both during the build and selects `music_reader=yt-dlp`. There is no separate installation step in the running service. Keep the SQLite volume at `/app/data` and bot credentials in Railway service variables.
+
 ## Set the Afterhours icon
 
 In the [Discord Developer Portal](https://discord.com/developers/applications), select your Afterhours app and upload a square image under **General Information → App Icon**. This is the app icon used in places like the slash-command picker. For the same picture on the bot's profile and messages, also set its avatar on the **Bot** page. Save, reload Discord if it still shows the old icon, and restart Afterhours so its new cards pick up the change.
@@ -94,7 +96,7 @@ Favorites and playlists are private to the member and server. Save the current t
 
 `/music lyrics` includes attributed historical public-domain texts for *Twinkle, Twinkle, Little Star* and *Auld Lang Syne* out of the box. For a broader catalog, set `jamendo_client_id` to your [Jamendo API](https://developer.jamendo.com/v3.0/tracks) client ID and restart. Afterhours requests provider-supplied lyrics, matches both title and artist, and displays only supported CC BY / BY-SA results with artist, source and license. A recording without a match gets an unavailable message. Use `page` for long lyrics.
 
-For `/play` and the legacy prefix, a title search checks up to four distinct YouTube results in order. If a result has no suitable format or the reader cannot prepare YouTube’s player, it can select the next match before connecting to voice. The panel and queue show the recording actually selected. Pasting a video URL always selects that exact ID. Recordings, HLS live audio and DASH live audio use the buffered reader and a per-track loopback endpoint for FFmpeg. `enable_music_read_ahead=false` reduces the reader’s buffer size. Set `ffmpeg_path` if FFmpeg is not on PATH. The listening presence is independent of voice playback.
+For `/play` and the legacy prefix, a title search checks up to four distinct YouTube results. On Railway both title discovery and ordinary recording playback use the installed yt-dlp reader directly, so they don’t depend on ytdl-core preparing YouTube’s player. Exact links keep their video ID. Each server can have five distinct requests loading or waiting. If a member repeats a request from the same voice room while it is still pending, it shares the first request. Other requests run in order and recheck the member’s voice room. `enable_music_read_ahead=false` reduces the primary streaming reader’s buffer size. Set `ffmpeg_path` if FFmpeg is not on PATH.
 
 The voice encoder prefers native `@discordjs/opus`; `opusscript` provides a portable fallback on hosts where that native module cannot load.
 
@@ -102,7 +104,9 @@ The voice encoder prefers native `@discordjs/opus`; `opusscript` provides a port
 
 `PLAYER_SOLVE_FAILED` means the installed reader could not prepare YouTube’s current player. It does not mean the song is silent or that FFmpeg or Discord voice failed. `/music status` shows this code and the player revision when known, for up to an hour. On the **bot host**, run `npm run music:check -- VIDEO_ID` (or pass a YouTube video URL) to resolve the exact recording and decode a short audio sample without joining Discord.
 
-For exact links affected by a player compatibility failure, install a current [yt-dlp release](https://github.com/yt-dlp/yt-dlp#installation) on the bot host. On Windows: `winget install --id yt-dlp.yt-dlp --exact`. Put the executable on the bot service’s PATH, or set `yt_dlp_path` to its full path in `.env`, then restart. Verify that reader separately with `npm run music:check -- --backup VIDEO_ID`. It is optional for normal playback and uses public on-demand audio. Only at playback does it buffer the selected recording, with a 24 MiB limit and at most three backup buffers per process. Large recordings and live streams use the primary reader. Both readers can still be affected by availability, regional restrictions or requests declined by the host’s upstream connection.
+Outside Railway, `music_reader=auto` keeps the streaming reader first and can recover exact links with an installed [yt-dlp release](https://github.com/yt-dlp/yt-dlp#installation). Set `music_reader=yt-dlp` to use the same routing as the production image. On Windows: `winget install --id yt-dlp.yt-dlp --exact`, or set `yt_dlp_path` to the executable. Public on-demand audio uses a maximum of 24 MiB per native download and three concurrent buffers. Live and larger sources use the streaming reader. Restrictions and rate limits from the source are reported rather than retried with another reader.
+
+`npm run music:check -- --search "mimpi yang sempurna"` uses the same title search, track selection and FFmpeg audio path as the bot, without joining Discord. It fails if it receives only silence. For the 1.1.2 rollout, Railway runs this check once before posting the release announcement and includes the actual host result in the card. A failed check does not stop the other bot features.
 
 ## Troubleshooting Discord interactions
 

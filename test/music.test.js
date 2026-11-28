@@ -161,6 +161,39 @@ test("music requests cannot move an existing session and stale buttons cannot co
   assert.equal(queue.paused, true);
 });
 
+test("pending tracks run in arrival order after a failed load, with a fresh voice check for each requester",async ctx=>{
+  ctx.mock.method(console,"warn",()=>{});
+  const {source,member,voice_channel}=create_music_fixture();
+  const calls=[];let finish,started;
+  const loading=new Promise(resolve=>{started=resolve;}), gate=new Promise(resolve=>{finish=resolve;});
+  const dt=source.client.distube, play=dt.play;
+  dt.play=async(vc,track,options)=>{
+    calls.push(track);
+    if (track === "broken") {started();await gate;throw Object.assign(new Error(),{code:"NO_FORMAT"});}
+    return play(vc,track,options);
+  };
+  const first=play_track(source,"broken");await loading;
+  const next=play_track(source,"next track");
+  const other={user:{id:"other"},voice:{channelId:voice_channel.id,channel:voice_channel}};source.guild.members.cache.set("other",other);
+  const departed=play_track({...source,user:other.user,member:other},"departed");other.voice={channel:null,channelId:null};
+  assert.equal(member.voice.channel,voice_channel);finish();
+  const [bad,ok,left]=await Promise.all([first,next,departed]);
+  assert.match(bad,/no playable audio/i);assert.match(ok,/Added next track/);assert.match(left,/voice channel/);
+  assert.deepEqual(calls,["broken","next track"]);
+});
+
+test("stop during title lookup cancels current and waiting requests without starting playback",async()=>{
+  const {source}=create_music_fixture();let begin;
+  const started=new Promise(r=>{begin=r;});
+  source.client.distube.plugins=[{searchPlayable:(_q,_o,signal)=>new Promise((_,reject)=>{
+    signal.addEventListener("abort",()=>reject(signal.reason),{once:true});begin();
+  })}];
+  source.client.distube.play=()=>assert.fail("Stopped request restarted playback");
+  const first=play_track(source,"current");await started;const second=play_track(source,"next");
+  assert.match(await run_music_action(source,"stop"),/Stopped pending/);
+  for(const reply of await Promise.all([first,second])) assert.match(reply,/stopped/);
+});
+
 test("the panel is edited in place, shows the station, and closes when stopped", async () => {
   const { source, leaves, panel_updates } = create_music_fixture();
   assert.match(await play_track(source, "Jazz Mix", "Midnight Jazz"), /Night Shift Radio/);

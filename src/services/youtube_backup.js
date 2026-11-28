@@ -10,6 +10,7 @@ const failure = (code, message) => Object.assign(new Error(message), { code });
 
 function reader_error(error) {
   if (error.code === "ENOENT") return failure("BACKUP_MISSING", "yt-dlp is not installed on the bot host");
+  if (error.killed) return failure("SOURCE_TIMEOUT", "yt-dlp timed out on the bot host");
   if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return failure("BACKUP_LIMIT", "Recording exceeds the backup audio limit");
   const text = String(error.stderr ?? "");
@@ -18,13 +19,15 @@ function reader_error(error) {
   if (/private video|members.only|premium.only|not available in your country|confirm your age|age.restricted/i.test(text)) {
     return failure("RESTRICTED_VIDEO", "YouTube restricted this recording");
   }
-  return failure("BACKUP_FAILED", "yt-dlp could not resolve a public audio stream");
+  if (/video unavailable|video has been removed|not available anymore/i.test(text))
+    return failure("UNAVAILABLE_VIDEO", "This YouTube video is unavailable");
+  if (/requested format is not available|no video formats/i.test(text))
+    return failure("NO_FORMAT", "No audio format is available for this result");
+  return failure("BACKUP_FAILED", "yt-dlp could not read the audio source");
 }
 
-async function backup_recording(id, signal, { execute = run } = {}) {
-  if (!/^[\w-]{11}$/.test(id)) throw failure("INVALID_URL", "Invalid YouTube video ID");
-  const executable = process.env.yt_dlp_path?.trim() || "yt-dlp";
-  const args = [
+function reader_args() {
+  return [
     "--ignore-config",
     "--no-plugin-dirs",
     "--no-playlist",
@@ -40,6 +43,36 @@ async function backup_recording(id, signal, { execute = run } = {}) {
     "--js-runtimes",
     `node:${process.execPath}`
   ];
+}
+
+async function search_recordings(query, signal, { execute = run } = {}) {
+  const title = query.trim().replace(/\s+/g, " ");
+  if (!title || title.length > 500) throw failure("NO_RESULT", "Enter a song title");
+  const executable = process.env.yt_dlp_path?.trim() || "yt-dlp";
+  try {
+    const result = await execute(
+      executable,
+      [...reader_args(), "--flat-playlist", "--playlist-end", "4", "--print", "%(id)s", "--", `ytsearch4:${title}`],
+      { signal, timeout: 20000, killSignal: "SIGKILL", maxBuffer: 32768, shell: false, windowsHide: true }
+    );
+    return [
+      ...new Set(
+        result.stdout
+          .trim()
+          .split(/\s+/)
+          .filter(id => /^[\w-]{11}$/.test(id))
+      )
+    ].slice(0, 4);
+  } catch (error) {
+    signal.throwIfAborted();
+    throw reader_error(error);
+  }
+}
+
+async function backup_recording(id, signal, { execute = run } = {}) {
+  if (!/^[\w-]{11}$/.test(id)) throw failure("INVALID_URL", "Invalid YouTube video ID");
+  const executable = process.env.yt_dlp_path?.trim() || "yt-dlp";
+  const args = reader_args();
   const target = ["--", `https://www.youtube.com/watch?v=${id}`];
   let output;
   try {
@@ -62,14 +95,14 @@ async function backup_recording(id, signal, { execute = run } = {}) {
     track?.id !== id ||
     !/^[a-z\d][\w.-]{0,47}$/i.test(track.format_id ?? "") ||
     !track.acodec ||
-    track.acodec === "none" ||
-    track.is_live
+    track.acodec === "none"
   ) {
     throw failure("BACKUP_FAILED", "yt-dlp did not return audio for the requested recording");
   }
   if (Number(track.age_limit) >= 18 || track.has_drm || !["public", "unlisted"].includes(track.availability)) {
     throw failure("RESTRICTED_VIDEO", "The recording is not available for public playback");
   }
+  if (track.is_live) throw failure("LIVE_SOURCE", "Use the live stream reader for this station");
 
   if (track.filesize > max_audio_bytes) throw failure("BACKUP_LIMIT", "Recording exceeds the backup audio limit");
   const media = {
@@ -134,4 +167,4 @@ async function backup_recording(id, signal, { execute = run } = {}) {
   };
   return { media, title: track.title || id, duration: track.duration, uploader: track.uploader, thumbnail: track.thumbnail };
 }
-module.exports = { backup_recording };
+module.exports = { backup_recording, search_recordings };

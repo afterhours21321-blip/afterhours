@@ -2,10 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 const { Song } = require("distube");
-const { buffered_youtube_plugin: YoutubeReader } = require("../src/handlers/music_handler");
+const { buffered_youtube_plugin: YoutubeReader, configured_reader } = require("../src/handlers/music_handler");
 const { play_track } = require("../src/services/music");
 const health = require("../src/services/playback_health");
-const { backup_recording } = require("../src/services/youtube_backup");
+const { backup_recording, search_recordings } = require("../src/services/youtube_backup");
+const { execute: on_message } = require("../src/events/message_create");
 const { ChannelType, Collection } = require("discord.js");
 
 const official = "_OW30kEHcZo",
@@ -43,6 +44,7 @@ function media(f = format) {
 function reader(ctx, candidates, get_info) {
   const p = new YoutubeReader(),
     looked_up = [];
+  p.recording_reader = "auto";
   Object.defineProperty(p, "ytdl", {
     value: {
       search: async () => candidates.map(id => ({ id })),
@@ -56,6 +58,100 @@ function reader(ctx, candidates, get_info) {
   ctx.after(() => p.source.close());
   return { p, looked_up };
 }
+
+test("the deployed S!play title path selects and serves audio without invoking the broken player, even on a repeat", async ctx => {
+  const id = "vWVc-4wyH0c",
+    query = "mimpi yang sempurna";
+  const { p, looked_up } = reader(ctx, [], () => {
+    throw solver();
+  });
+  p.recording_reader = configured_reader({ RAILWAY_DEPLOYMENT_ID: "deploy" });
+  const calls = [],
+    answers = [];
+  let ready, go;
+  const searching = new Promise(r => {
+      ready = r;
+    }),
+    pending = new Promise(r => {
+      go = r;
+    });
+  p.native_search = async (title, signal) => {
+    ready();
+    await pending;
+    return search_recordings(title, signal, {
+      execute: async (_, args, opts) => {
+        assert.equal(opts.shell, false);
+        assert.ok(args.includes("--flat-playlist"));
+        assert.deepEqual(args.slice(-2), ["--", `ytsearch4:${query}`]);
+        calls.push("search");
+        return { stdout: `${id}\n${alternate}\n` };
+      }
+    });
+  };
+  p.backup = async video => {
+    assert.equal(video, id);
+    calls.push("resolve");
+    return { title: "Mimpi Yang Sempurna", media: media() };
+  };
+  const user = { id: "user", bot: false },
+    voice = {
+      id: "vc",
+      type: ChannelType.GuildVoice,
+      joinable: true,
+      speakable: true,
+      members: new Collection([[user.id, { user }]])
+    };
+  const member = { voice: { channel: voice, channelId: voice.id } },
+    guild = { id: "hosted-guild", members: { cache: new Map([[user.id, member]]) } };
+  let queue;
+  const distube = {
+    plugins: [p],
+    getQueue: () => queue,
+    voices: { leave: () => {} },
+    async play(_v, song) {
+      calls.push("play");
+      assert.equal(song.id, id);
+      const res = await fetch(await p.getStreamURL(song));
+      assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes);
+      queue = { songs: [song] };
+    }
+  };
+  const message = {
+    inGuild: () => true,
+    content: `S!play ${query}`,
+    guild,
+    guildId: guild.id,
+    author: user,
+    member,
+    client: { distube, store: { get_settings: () => ({ prefix: "S!" }) } },
+    reply: async s => answers.push(s)
+  };
+  const a = on_message(message);
+  await searching;
+  const b = on_message(message);
+  go();
+  await Promise.all([a, b]);
+  assert.deepEqual(calls, ["search", "resolve", "play"]);
+  assert.deepEqual(looked_up, []);
+  assert.equal(answers.length, 2);
+  for (const reply of answers) assert.match(reply, /Added.*Mimpi Yang Sempurna/);
+});
+
+test("native exact links keep the video ID, and deployment errors are not replaced with PLAYER_SOLVE_FAILED", async ctx => {
+  const { p, looked_up } = reader(ctx, [], () => {
+    throw solver();
+  });
+  p.recording_reader = "yt-dlp";
+  p.native_search = () => assert.fail("An exact link must not search");
+  p.backup = async id => {
+    assert.equal(id, official);
+    throw error("BOT_CHECK");
+  };
+  await assert.rejects(p.resolve(`https://youtu.be/${official}`, {}), { code: "BOT_CHECK" });
+  p.native_search = async () => [official, alternate];
+  await assert.rejects(p.searchPlayable("some song", {}), { code: "BOT_CHECK" });
+  assert.deepEqual(looked_up, []);
+});
 
 test("a title search skips a broken player, queues the actual match once, and reuses its lookup for playback", async ctx => {
   const { p, looked_up } = reader(ctx, [official, official, alternate], id => {
