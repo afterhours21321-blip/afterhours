@@ -1,4 +1,4 @@
-const { ChannelType } = require("discord.js");
+const { ChannelType, PermissionFlagsBits: P } = require("discord.js");
 const { createHash } = require("node:crypto");
 const { readFileSync, readdirSync } = require("node:fs");
 const { join } = require("node:path");
@@ -8,10 +8,18 @@ const { create_themed_embed } = require("./theme");
 const { get_translator } = require("./i18n");
 const { is_quiet } = require("./clock");
 const { guild_post } = require("./guild_posts");
-const { check_music } = require("./music_probe");
+const { soundcheck_mp3, check_discord_file } = require("./music_probe");
 const { diagnostic } = require("./playback_health");
 
 const notes = {
+  "1.1.3": [
+    [
+      "Play an MP3 in voice",
+      "Putar MP3 di kanal suara",
+      "Railway’s YouTube playback check was declined by the source. Attach a shareable MP3 to `/play` or the prefix play command for bot audio. Staff can attach a file to the prefix save command to make it playable by title in this text channel. Blocked YouTube requests also offer Discord’s Watch Together activity.",
+      "YouTube menolak pemeriksaan pemutaran dari Railway. Lampirkan MP3 yang boleh dibagikan ke `/play` atau perintah play agar bot memutarnya. Staf dapat menyimpan judul dengan melampirkan berkas pada perintah save di kanal ini. Permintaan YouTube yang ditolak juga menawarkan Watch Together."
+    ]
+  ],
   "1.1.2": [
     [
       "Music on Railway",
@@ -73,13 +81,13 @@ const key = `release:${release_version}`;
 const marker = `Afterhours release · ${release_version}`;
 const probe_by_client = new WeakMap();
 
-function start_release_probe(client, run = check_music) {
+function start_release_probe(client, run) {
   let state = probe_by_client.get(client);
   if (!state) {
     state = { pending: true };
     probe_by_client.set(client, state);
     state.done = Promise.resolve()
-      .then(() => run("mimpi yang sempurna", { search: true }))
+      .then(run)
       .then(
         result => {
           state.result = result;
@@ -116,11 +124,6 @@ async function announce_release(guild, now = Date.now()) {
     channel = update_channel(guild, cfg);
   if (!channel || !channel.isSendable()) return "unconfigured";
   if (is_quiet(cfg, now)) return "quiet";
-  const probe =
-    version === "1.1.2" && process.env.RAILWAY_DEPLOYMENT_ID && guild.client.distube
-      ? start_release_probe(guild.client)
-      : null;
-  if (probe?.pending) return "checking_audio";
   const t = get_translator(guild);
   const embed = create_themed_embed(guild.client, t("Release notes", "Catatan rilis"), "mint")
     .setTitle(`Afterhours ${version}`)
@@ -143,30 +146,37 @@ async function announce_release(guild, now = Date.now()) {
   for (const [en, id, body, translation] of entries) {
     embed.addFields({ name: t(en, id), value: t(body, translation) });
   }
-  if (probe) {
-    const result = probe.result;
-    embed.addFields({
-      name: t("Railway playback check", "Pemeriksaan audio Railway"),
-      value: result
-        ? t(
-            `Title search → ${result.reader} → FFmpeg: ${result.bytes} bytes of non-silent stereo PCM for \`${result.id}\`.`,
-            `Pencarian judul → ${result.reader} → FFmpeg: ${result.bytes} byte PCM stereo dengan suara untuk \`${result.id}\`.`
-          )
-        : t(
-            `The deployment could not decode the test track (\`${probe.failure}\`).`,
-            `Deployment gagal membaca audio lagu uji (\`${probe.failure}\`).`
-          )
-    });
-  }
+  const check_upload =
+    version === "1.1.3" &&
+    process.env.RAILWAY_DEPLOYMENT_ID &&
+    guild.client.distube &&
+    channel.permissionsFor(guild.members.me)?.has(P.AttachFiles);
+  const sample = check_upload ? await soundcheck_mp3().catch(() => null) : null;
   const post = await guild_post(
     guild,
     channel,
     key,
-    { embeds: [embed] },
+    { embeds: [embed], ...(sample && { files: [{ attachment: sample, name: "afterhours-soundcheck.mp3" }] }) },
     m => m.embeds.some(e => e.footer?.text === marker),
     true
   );
   store.save_post(guild.id, `version:${version}`, post.channel, post.message);
+  if (sample) {
+    const message = await channel.messages.fetch(post.message);
+    const file = message.attachments.find(a => a.name === "afterhours-soundcheck.mp3");
+    const probe = start_release_probe(guild, () => check_discord_file(guild, channel, file));
+    await probe.done;
+    embed.addFields({
+      name: t("Railway MP3 playback check", "Pemeriksaan MP3 Railway"),
+      value: probe.result
+        ? t(
+            `Discord attachment → FFmpeg: ${probe.result.bytes} bytes of stereo PCM, peak ${probe.result.peak}. The attachment is an original test tone.`,
+            `Lampiran Discord → FFmpeg: ${probe.result.bytes} byte PCM stereo, puncak ${probe.result.peak}. Lampiran merupakan nada uji asli.`
+          )
+        : t(`The upload check failed: \`${probe.failure}\`.`, `Pemeriksaan lampiran gagal: \`${probe.failure}\`.`)
+    });
+    await message.edit({ embeds: [embed], allowedMentions: { parse: [] } });
+  }
   return "delivered";
 }
 module.exports = { update_channel, announce_release, release_version, start_release_probe };

@@ -5,6 +5,7 @@ const { create_audio_source } = require("../services/audio_source");
 const { diagnostic, source_errors } = require("../services/playback_health");
 const { backup_recording, search_recordings } = require("../services/youtube_backup");
 const { setTimeout: wait } = require("node:timers/promises");
+const { DiscordAudio } = require("../services/discord_audio");
 
 const search_limit = 4;
 const candidate_failures = new Set([
@@ -17,6 +18,7 @@ const candidate_failures = new Set([
 ]);
 const access_failures = new Set([
   "BOT_CHECK",
+  "SOURCE_FORBIDDEN",
   "RATE_LIMITED",
   "AUTH_FAILED",
   "AGE_RESTRICTED",
@@ -161,7 +163,10 @@ class buffered_youtube_plugin extends youtube_plugin {
         try {
           return this.cache(await this.exact(id, options, signal));
         } catch (error) {
-          if (!candidate_failures.has(error.code) || denied(error)) throw error;
+          if (!candidate_failures.has(error.code) || denied(error)) {
+            error.video_id = id;
+            throw error;
+          }
           last_error = error;
         }
       }
@@ -261,7 +266,7 @@ function create_music_handler(client) {
   plugin.read_ahead = process.env.enable_music_read_ahead?.trim().toLowerCase() !== "false";
   console.log(`Music recording reader: ${plugin.recording_reader}`);
   const player = new music_player(client, {
-    plugins: [plugin],
+    plugins: [plugin, new DiscordAudio()],
     savePreviousSongs: true,
     joinNewVoiceChannel: false,
     emitAddSongWhenCreatingQueue: false,

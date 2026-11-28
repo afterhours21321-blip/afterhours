@@ -10,8 +10,31 @@ function create_personal_store(db) {
     CREATE TABLE IF NOT EXISTS playlists (guild TEXT NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(guild,user,name)) STRICT;
     CREATE TABLE IF NOT EXISTS playlist_tracks (guild TEXT NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, url TEXT NOT NULL, title TEXT NOT NULL,
       PRIMARY KEY(guild,user,name,url)) STRICT;
+    CREATE TABLE IF NOT EXISTS channel_audio (guild TEXT NOT NULL, channel TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL,
+      message TEXT NOT NULL, attachment TEXT NOT NULL, PRIMARY KEY(guild,channel,name)) STRICT;
   `);
   return {
+    channel_audio: (g, ch, name) =>
+      stmt("SELECT * FROM channel_audio WHERE guild=? AND channel=? AND name=?").get(g, ch, name),
+    save_channel_audio: (g, ch, name, title, message, attachment) =>
+      stmt(`INSERT INTO channel_audio SELECT ?,?,?,?,?,?
+      WHERE EXISTS(SELECT 1 FROM channel_audio WHERE guild=? AND channel=? AND name=?) OR (SELECT COUNT(*) FROM channel_audio WHERE guild=? AND channel=?)<100
+      ON CONFLICT(guild,channel,name) DO UPDATE SET title=excluded.title,message=excluded.message,attachment=excluded.attachment`).run(
+        g,
+        ch,
+        name,
+        title,
+        message,
+        attachment,
+        g,
+        ch,
+        name,
+        g,
+        ch
+      ).changes,
+    remove_channel_audio: (g, ch, name) =>
+      stmt("DELETE FROM channel_audio WHERE guild=? AND channel=? AND name=?").run(g, ch, name),
+    clear_channel_audio: (g, ch) => stmt("DELETE FROM channel_audio WHERE guild=? AND channel=?").run(g, ch),
     memory: (g, u) => stmt("SELECT genre,style FROM ai_preferences WHERE guild=? AND user=?").get(g, u),
     enable_memory: (g, u) => stmt("INSERT OR IGNORE INTO ai_preferences(guild,user) VALUES(?,?)").run(g, u),
     set_memory: (g, u, genre, style) =>

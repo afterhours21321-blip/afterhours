@@ -5,13 +5,18 @@ const failures = new Map(),
   pending = new WeakMap(),
   source_errors = new WeakMap();
 const advice = {
+  upload_invalid: ["Attach one valid MP3, up to 16 MiB.", "Lampirkan satu berkas MP3 yang valid, hingga 16 MiB."],
+  upload_gone: [
+    "The original Discord file is no longer accessible. Attach it again or update this channel’s saved title.",
+    "Berkas Discord asli tidak lagi tersedia. Lampirkan lagi atau perbarui judul tersimpan di kanal ini."
+  ],
   restricted: [
     "YouTube restricts this recording. Try a public, unrestricted video.",
     "Rekaman ini dibatasi YouTube. Coba video publik tanpa batasan."
   ],
   provider: [
-    "YouTube is declining playback from this bot host. Try again later.",
-    "YouTube menolak pemutaran dari host bot ini. Coba lagi nanti."
+    "YouTube is declining playback from this bot host. Discord MP3 playback and Watch Together are available separately.",
+    "YouTube menolak pemutaran dari host bot ini. Pemutaran MP3 Discord dan Watch Together tersedia terpisah."
   ],
   extractor: [
     "The YouTube reader could not open this track. `/music status` shows which reader failed.",
@@ -64,7 +69,9 @@ const advice = {
 };
 function classify(error) {
   const code = String(get_error_code(error) ?? "");
-  if (["BOT_CHECK", "RATE_LIMITED", "AUTH_FAILED", "403", "429"].includes(code)) return "provider";
+  if (code === "UPLOAD_INVALID") return "upload_invalid";
+  if (code === "UPLOAD_GONE") return "upload_gone";
+  if (["BOT_CHECK", "SOURCE_FORBIDDEN", "RATE_LIMITED", "AUTH_FAILED", "403", "429"].includes(code)) return "provider";
   if (
     ["REGION_BLOCKED", "AGE_RESTRICTED", "NON_NSFW", "MEMBERS_ONLY", "PREMIUM_ONLY", "PRIVATE", "RESTRICTED_VIDEO"].includes(
       code
@@ -93,6 +100,10 @@ function diagnostic(error) {
         "BACKUP_MISSING",
         "BACKUP_FAILED",
         "BOT_CHECK",
+        "SOURCE_FORBIDDEN",
+        "RATE_LIMITED",
+        "UPLOAD_INVALID",
+        "UPLOAD_GONE",
         "SOURCE_TIMEOUT",
         "NO_FORMAT",
         "UNAVAILABLE_VIDEO",
@@ -127,7 +138,10 @@ function event_failure(queue, song, error) {
   const underlying = source_errors.get(song) || error;
   const failure = remember(queue.id, underlying);
   const request = pending.get(song?.metadata);
-  if (request) request.failure ??= failure;
+  if (request) {
+    request.failure ??= failure;
+    if (song?.source === "youtube") request.video_id ??= song.id;
+  }
   return { failure, handled: Boolean(request), underlying };
 }
 function recent_failure(guild_id) {

@@ -13,5 +13,6 @@ module.exports = {
     store.close_ticket(channel.id, channel.guild.id);
     store.drop_transcript(channel.guild.id,channel.id);
     store.clear_ai_chat_channel(channel.guild.id, channel.id);
+    store.clear_channel_audio(channel.guild.id,channel.id);
   }
 };

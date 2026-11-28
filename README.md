@@ -90,6 +90,10 @@ Use `/store stock_set` to cap a product’s total units; omit `units` for unlimi
 
 ## Music playback
 
+**Playing full songs from Discord:** Attach an MP3 you have permission to share (up to 16 MiB) to `S!play` or use `/play file:…`. Staff with **Manage Messages** can attach an MP3 to `S!save Mimpi Yang Sempurna` in the music text channel. After that, `S!play mimpi yang sempurna` in that channel uses the uploaded recording before searching YouTube. `S!unsave Mimpi Yang Sempurna` removes the title. Use the server’s configured prefix if it differs from `S!`. The shelf stores the original message and attachment IDs, not audio or signed links. Keep the original message and grant the bot Read Message History. Members need access to that channel and its history to replay a saved title.
+
+When YouTube declines the host’s request, the command offers the official **Watch Together** Discord activity and a video/search link. Launch the activity in voice and add the video to its shared player. Afterhours does not queue a different recording or a preview as the requested song. The 1.1.3 release can attach a short original MP3 soundcheck and report whether Railway fetched and decoded that Discord attachment.
+
 Join the bot's voice channel to control playback. The Now Playing panel shows artwork, queue information, and a playhead snapshot. Use **Refresh** for the current position, **Queue** for the upcoming tracks, and **Open on YouTube** for the source. Afterhours leaves when the queue ends or the last human leaves voice.
 
 Favorites and playlists are private to the member and server. Save the current track or supply a YouTube video URL. Each member can keep 100 favorites and 20 playlists of up to 25 tracks each. `/music playlists name:…` shows tracks in order. `/music playlist_play` uses the same voice permissions and queue as `/play`.

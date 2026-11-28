@@ -129,8 +129,8 @@ function create_status_embed(queue, client = queue.textChannel?.client) {
 
   return create_themed_embed(client, t("Playback diagnostics", "Diagnostik pemutaran"), tone)
     .setTitle(title)
-    .setDescription(t(`**Source:** YouTube · ${source}\nUse this snapshot when playback stutters. The pings below measure Discord voice, not YouTube.`,
-      `**Sumber:** YouTube · ${source}\nGunakan informasi ini saat audio tersendat. Ping di bawah mengukur koneksi suara Discord, bukan YouTube.`))
+    .setDescription(t(`**Source:** ${queue.songs[0].source === "discord" ? "Discord MP3" : "YouTube"} · ${source}\nThe pings below measure Discord voice.`,
+      `**Sumber:** ${queue.songs[0].source === "discord" ? "Discord MP3" : "YouTube"} · ${source}\nPing di bawah mengukur koneksi suara Discord.`))
     .addFields(
       { name: t("Voice connection", "Koneksi suara"), value: voice_connection?.state?.status ?? "—", inline: true },
       { name: t("Audio player", "Pemutar audio"), value: player_state?.status ?? "—", inline: true },

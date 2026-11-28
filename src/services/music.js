@@ -14,6 +14,8 @@ const { get_translator } = require("./i18n");
 const { log_error } = require("./errors");
 const health = require("./playback_health");
 const { voice_occupants } = require("./guild_resources");
+const { valid_upload, key_for } = require("./discord_audio");
+const { watch_together } = require("./watch_together");
 
 const pending_plays = new Map();
 const max_pending_plays = 5;
@@ -99,7 +101,7 @@ function explain_music_error(error, t, fallback) {
   return fallback;
 }
 
-async function load_track(source, track_query, station, playlist, expected_voice, signal) {
+async function load_track(source, track_query, station, playlist, expected_voice, signal, upload) {
   const { client, guild, channel } = source;
   const t = get_translator(source);
   const distube = client.distube;
@@ -123,10 +125,14 @@ async function load_track(source, track_query, station, playlist, expected_voice
 
   const metadata = { station };
   const request = {};
+  const failed_reply = (failure, id) => failure.kind === "provider" ? watch_together(t,track_query,id) : t(...health.advice[failure.kind]);
   health.pending.set(metadata, request);
   try {
     const reader = distube.plugins?.find(plugin => plugin.searchPlayable);
-    const input = playlist ? await distube.createCustomPlaylist(playlist.urls, { member, metadata, name:playlist.name, parallel:false })
+    const channel_id = source.channelId ?? channel?.id;
+    const saved = !upload && !playlist && !station && channel_id && !track_query.startsWith("https://") && client.store?.channel_audio?.(guild_id,channel_id,key_for(track_query));
+    const input = upload || saved ? distube.plugins.find(p=>p.upload_song).upload_song(source,saved?.title ?? track_query,upload,saved,{member,metadata})
+      : playlist ? await distube.createCustomPlaylist(playlist.urls, { member, metadata, name:playlist.name, parallel:false })
       : !reader ? track_query : track_query.startsWith("https://www.youtube.com/") ? await reader.resolve(track_query, {member, metadata}, signal)
         : await reader.searchPlayable(track_query, {member, metadata}, signal);
     if (signal.aborted) return cancelled;
@@ -141,14 +147,14 @@ async function load_track(source, track_query, station, playlist, expected_voice
     if (signal.aborted) return cancelled;
 
     const queue = distube.getQueue(guild_id);
-    if (!queue?.songs.length) return t(...health.advice[(request.failure ?? health.remember(guild_id, {})).kind]);
+    if (!queue?.songs.length) return failed_reply(request.failure ?? health.remember(guild_id, {}),request.video_id);
     if (!voice_occupants(voice_channel)) {
       await stop_music_queue(queue);
       return t("The voice channel emptied before the track could start.", "Kanal suara sudah kosong sebelum lagu mulai diputar.");
     }
 
     const added = queue.songs.filter(song => song.metadata === metadata);
-    if (!added.length && request.failure) return t(...health.advice[request.failure.kind]);
+    if (!added.length && request.failure) return failed_reply(request.failure,request.video_id);
     if (!added.length) return t("I couldn't confirm that track was queued. Check `/music queue` or try another track.",
       "Saya tidak dapat memastikan lagu itu masuk antrean. Periksa `/music queue` atau coba lagu lain.");
     const track = format_track(added[0], t);
@@ -158,22 +164,23 @@ async function load_track(source, track_query, station, playlist, expected_voice
   } catch (error) {
     if (signal.aborted) return cancelled;
     const failure = request.failure ?? health.remember(guild_id, error);
-    return explain_music_error(error, t, t(...health.advice[failure.kind]));
+    return explain_music_error(error, t, failed_reply(failure,error.video_id ?? request.video_id));
   } finally {
     health.pending.delete(metadata);
   }
 }
 
-async function play_track(source, query, station, playlist) {
+async function play_track(source, query, station, playlist, upload) {
   const {guild, client} = source, t = get_translator(source);
   const member = get_member(source), voice = member?.voice?.channel;
   if (!voice || voice.type !== channel_type.GuildVoice) return t("Join a voice channel (not a Stage channel) to play music.", "Masuk ke kanal suara (bukan Stage) untuk memutar musik.");
   const current = get_queue_voice_id(guild, client.distube.getQueue(guild.id));
   if (current && current !== voice.id) return t("Join my voice channel to add a track.", "Masuk ke kanal suara saya untuk menambahkan lagu.");
-  const track_query = normalize_music_query(query);
-  if (!track_query) return t("Enter a song name or a supported YouTube video or playlist link.", "Masukkan nama lagu atau tautan video atau daftar putar YouTube.");
+  if (upload && !valid_upload(upload)) return t(...health.advice.upload_invalid);
+  const track_query = upload ? (String(query || "").trim() || upload.name.replace(/\.mp3$/i,"") || "MP3").slice(0,120) : normalize_music_query(query);
+  if (!track_query) return t("Enter a song title, a YouTube link, or attach an MP3.", "Masukkan judul lagu, tautan YouTube, atau lampirkan MP3.");
 
-  const key = JSON.stringify([voice.id, (source.user ?? source.author).id, station, playlist?.urls ??
+  const key = JSON.stringify([voice.id, source.channelId ?? source.channel?.id, (source.user ?? source.author).id, station, upload?.id, playlist?.urls ??
     (track_query.startsWith("https://") ? track_query : track_query.toLowerCase().replace(/\s+/g," "))]);
   let state = pending_plays.get(guild.id);
   if (!state) {
@@ -183,7 +190,7 @@ async function play_track(source, query, station, playlist) {
   if (state.jobs.has(key)) return state.jobs.get(key).promise;
   if (state.jobs.size >= max_pending_plays) return t("Five different requests are already waiting for this server.", "Sudah ada lima permintaan berbeda yang menunggu di server ini.");
   const controller = new AbortController();
-  const job = state.tail.then(() => load_track(source, track_query, station, playlist, voice.id, controller.signal)).finally(() => {
+  const job = state.tail.then(() => load_track(source, track_query, station, playlist, voice.id, controller.signal,upload)).finally(() => {
     state.jobs.delete(key);
     if (!state.jobs.size) {
       pending_plays.delete(guild.id);
@@ -203,9 +210,9 @@ function cancel_requests(guild_id, voice_id) {
   return count;
 }
 
-async function play_interaction(interaction, query, station) {
+async function play_interaction(interaction, query, station, upload) {
   await interaction.deferReply({ flags: message_flags.Ephemeral });
-  return interaction.editReply(await play_track(interaction, query, station));
+  return interaction.editReply(await play_track(interaction, query, station, undefined,upload));
 }
 
 async function run_music_action(source, action, value, panel_id) {

@@ -46,6 +46,7 @@ async function execute(i, action) {
   const desk = t("Record shelf", "Rak rekaman");
   if (action === "lyrics") {
     const song = visible_song(i);
+    if (song?.source === "discord") return say("There is no indexed lyric sheet for this upload.", "Tidak ada lembar lirik terindeks untuk unggahan ini.");
     if (!song)
       return say(
         "Play a track in a voice channel you can see first.",

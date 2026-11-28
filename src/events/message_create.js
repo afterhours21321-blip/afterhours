@@ -4,6 +4,7 @@ const { get_translator } = require("../services/i18n");
 const { is_groq_chat_channel } = require("../handlers/groq_chat_handler");
 
 const { is_quiet } = require("../services/clock");
+const {manage_channel_audio} = require("../services/discord_audio");
 
 module.exports = {
   name: discord_events.MessageCreate,
@@ -17,8 +18,9 @@ module.exports = {
       const [command_name, ...args] = message.content.slice(command_prefix.length).trim().split(/\s+/);
       if (command_name.toLowerCase() === "play") {
         void message.channel?.sendTyping?.().catch(() => {});
-        return message.reply(await play_track(message, args.join(" ")));
+        return message.reply(await play_track(message, args.join(" "), undefined, undefined, message.attachments?.first?.()));
       }
+      if (["save","unsave"].includes(command_name.toLowerCase())) return manage_channel_audio(message,args.join(" "),command_name.toLowerCase()==="unsave");
       if (command_name.toLowerCase() === "skip") return message.reply(await run_music_action(message, "skip"));
       return;
     }

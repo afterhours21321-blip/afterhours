@@ -283,7 +283,9 @@ test("a startup error emitted by DisTube returns one useful reply and an idle di
   source.client.distube.play = async (_voice,_query,{metadata}) => {
     source.client.distube.emit(music_events.ERROR, Object.assign(new Error("provider refused"),{code:"BOT_CHECK"}),queue,{metadata});
   };
-  assert.match(await play_track(source,"A recording"),/YouTube is declining playback/);
+  const refused = await play_track(source,"A recording");
+  assert.match(refused.content,/YouTube declined playback/);
+  assert.match(refused.components[0].toJSON().components[1].url,/search_query=A\+recording/);
   assert.equal(panel_updates.length,0);
   const idle = await run_music_action(source,"status");
   assert.match(idle.embeds[0].toJSON().description,/YouTube is declining playback/);

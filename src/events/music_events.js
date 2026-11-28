@@ -4,6 +4,7 @@ const { leave_if_idle } = require("../services/music");
 const { get_translator } = require("../services/i18n");
 const { log_error } = require("../services/errors");
 const health = require("../services/playback_health");
+const {watch_together}=require("../services/watch_together");
 
 function register_music_events(distube) {
   const voice_hooks = new WeakMap();
@@ -61,7 +62,7 @@ function register_music_events(distube) {
 
     try {
       const t = get_translator(queue.textChannel);
-      await queue.textChannel.send(`${t(...health.advice[failure.kind])}  ·  \`/music status\``);
+      await queue.textChannel.send(failure.kind === "provider" ? watch_together(t,song?.name,song?.id) : `${t(...health.advice[failure.kind])}  ·  \`/music status\``);
     } catch (send_error) {
       log_error("could not send playback error", send_error);
     }

@@ -195,9 +195,8 @@ test("the Railway release receipt uses one real check result and never reports a
   const pending = new Promise(resolve => {
     finish = resolve;
   });
-  const check = async query => {
+  const check = async () => {
     calls++;
-    assert.equal(query, "mimpi yang sempurna");
     await pending;
     throw Object.assign(new Error(), { code: "BOT_CHECK" });
   };

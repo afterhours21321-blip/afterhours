@@ -14,8 +14,9 @@ function reader_error(error) {
   if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return failure("BACKUP_LIMIT", "Recording exceeds the backup audio limit");
   const text = String(error.stderr ?? "");
-  if (/not a bot|HTTP Error (?:403|429)|too many requests/i.test(text))
-    return failure("BOT_CHECK", "YouTube declined playback from this host");
+  if (/not a bot/i.test(text)) return failure("BOT_CHECK", "YouTube declined playback from this host");
+  if (/HTTP Error 429|too many requests/i.test(text)) return failure("RATE_LIMITED", "YouTube rate limited this host");
+  if (/HTTP Error 403/i.test(text)) return failure("SOURCE_FORBIDDEN", "YouTube returned HTTP 403 to this host");
   if (/private video|members.only|premium.only|not available in your country|confirm your age|age.restricted/i.test(text)) {
     return failure("RESTRICTED_VIDEO", "YouTube restricted this recording");
   }
