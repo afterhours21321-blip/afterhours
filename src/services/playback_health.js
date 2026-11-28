@@ -13,6 +13,22 @@ const advice = {
     "YouTube is declining playback from this bot host. Try again later.",
     "YouTube menolak pemutaran dari host bot ini. Coba lagi nanti."
   ],
+  extractor: [
+    "The music reader couldn’t prepare YouTube’s player. Try the song title instead of its link; `/music status` has the diagnostic.",
+    "Pembaca musik gagal memuat pemutar YouTube. Coba judul lagu alih-alih tautannya; lihat diagnostik di `/music status`."
+  ],
+  backup_limit: [
+    "This recording is too large for the backup reader. Try a shorter version or search by title.",
+    "Rekaman ini terlalu besar untuk pembaca cadangan. Coba versi yang lebih pendek atau cari judulnya."
+  ],
+  backup_busy: [
+    "The backup reader is busy with other tracks. Try again when one finishes.",
+    "Pembaca cadangan sedang dipakai untuk lagu lain. Coba lagi setelah salah satunya selesai."
+  ],
+  backup_failed: [
+    "The backup reader couldn’t load this recording. Staff can check yt-dlp with `npm run music:check` on the bot host.",
+    "Pembaca cadangan gagal memuat rekaman ini. Staf bisa memeriksa yt-dlp dengan `npm run music:check` di host bot."
+  ],
   format: [
     "YouTube returned no playable audio for this recording. Try another version.",
     "YouTube tidak menyediakan audio yang bisa diputar untuk rekaman ini. Coba versi lain."
@@ -49,10 +65,17 @@ const advice = {
 function classify(error) {
   const code = String(get_error_code(error) ?? "");
   if (["BOT_CHECK", "RATE_LIMITED", "AUTH_FAILED", "403", "429"].includes(code)) return "provider";
-  if (["REGION_BLOCKED", "AGE_RESTRICTED", "NON_NSFW", "MEMBERS_ONLY", "PREMIUM_ONLY", "PRIVATE"].includes(code))
+  if (
+    ["REGION_BLOCKED", "AGE_RESTRICTED", "NON_NSFW", "MEMBERS_ONLY", "PREMIUM_ONLY", "PRIVATE", "RESTRICTED_VIDEO"].includes(
+      code
+    )
+  )
     return "restricted";
-  if (["NO_FORMAT", "NO_STREAM_URL", "UNPLAYABLE_FORMATS", "CANNOT_GET_STREAM_URL", "PLAYER_SOLVE_FAILED"].includes(code))
-    return "format";
+  if (code === "PLAYER_SOLVE_FAILED") return "extractor";
+  if (code === "BACKUP_LIMIT") return "backup_limit";
+  if (code === "BACKUP_BUSY") return "backup_busy";
+  if (["BACKUP_FAILED", "BACKUP_MISSING"].includes(code)) return "backup_failed";
+  if (["NO_FORMAT", "NO_STREAM_URL", "UNPLAYABLE_FORMATS", "CANNOT_GET_STREAM_URL"].includes(code)) return "format";
   if (["NOT_FOUND", "NOT_STARTED", "UNAVAILABLE_VIDEO"].includes(code)) return "unavailable";
   if (code === "NO_RESULT") return "search";
   if (code.startsWith("FFMPEG_")) return "ffmpeg";
@@ -61,8 +84,27 @@ function classify(error) {
     return "codec";
   return code === "REQUEST_FAILED" || is_connection_error(error) ? "network" : "other";
 }
+function diagnostic(error) {
+  const kind = classify(error);
+  if (kind !== "extractor") return { kind };
+  const text = error.message ?? "";
+  const player = /\bplayer\s+([a-f\d]{8})\b/i.exec(text)?.[1];
+  const backup = ["missing", "failed"].includes(error.backup_state) ? error.backup_state : null;
+  return { kind, code: "PLAYER_SOLVE_FAILED", player, backup };
+}
+function diagnostic_text(last, t) {
+  const details = [`\`${last.code ?? last.kind}\``];
+  if (last.player) details.push(`YouTube player: \`${last.player}\``);
+  if (last.backup)
+    details.push(
+      last.backup === "missing"
+        ? t("yt-dlp: not installed on this host", "yt-dlp: tidak terpasang di host ini")
+        : t("yt-dlp: lookup failed", "yt-dlp: pencarian gagal")
+    );
+  return details.join(" · ");
+}
 function remember(id, error) {
-  const failure = { kind: classify(error), at: Date.now() };
+  const failure = { ...diagnostic(error), at: Date.now() };
   failures.delete(id);
   if (failures.size >= 500) failures.delete(failures.keys().next().value);
   failures.set(id, failure);
@@ -75,15 +117,18 @@ function event_failure(queue, song, error) {
   if (request) request.failure ??= failure;
   return { failure, handled: Boolean(request), underlying };
 }
-function status(client, guild_id, t) {
+function recent_failure(guild_id) {
   const last = failures.get(guild_id);
-  const description =
-    last && Date.now() - last.at < 3600000
-      ? `${t(...advice[last.kind])}\n\n<t:${Math.floor(last.at / 1000)}:R> · \`${last.kind}\``
-      : t(
-          "No recent playback failure. Join a voice channel and use `/play`.",
-          "Tidak ada kegagalan pemutaran terbaru. Masuk ke kanal suara lalu gunakan `/play`."
-        );
+  return last && Date.now() - last.at < 3600000 ? last : null;
+}
+function status(client, guild_id, t) {
+  const last = recent_failure(guild_id);
+  const description = last
+    ? `${t(...advice[last.kind])}\n\n<t:${Math.floor(last.at / 1000)}:R> · ${diagnostic_text(last, t)}`
+    : t(
+        "No recent playback failure. Join a voice channel and use `/play`.",
+        "Tidak ada kegagalan pemutaran terbaru. Masuk ke kanal suara lalu gunakan `/play`."
+      );
   return {
     embeds: [
       create_themed_embed(client, t("Playback diagnostics", "Diagnostik pemutaran"), "blue")
@@ -92,4 +137,15 @@ function status(client, guild_id, t) {
     ]
   };
 }
-module.exports = { advice, classify, remember, event_failure, status, pending, source_errors };
+module.exports = {
+  advice,
+  classify,
+  diagnostic,
+  diagnostic_text,
+  recent_failure,
+  remember,
+  event_failure,
+  status,
+  pending,
+  source_errors
+};

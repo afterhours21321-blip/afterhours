@@ -10,6 +10,14 @@ const { is_quiet } = require("./clock");
 const { guild_post } = require("./guild_posts");
 
 const notes = {
+  "1.1.1": [
+    [
+      "Music playback",
+      "Pemutaran musik",
+      "Song searches can skip a result the music reader cannot open. Exact links can use a host-installed backup reader for the same recording. `/music status` now identifies YouTube player compatibility errors.",
+      "Pencarian lagu dapat melewati hasil yang gagal dibuka. Tautan video dapat memakai pembaca cadangan di host untuk rekaman yang sama. `/music status` kini mengenali masalah kompatibilitas pemutar YouTube."
+    ]
+  ],
   "1.1.0": [
     [
       "Music",

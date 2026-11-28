@@ -94,9 +94,15 @@ Favorites and playlists are private to the member and server. Save the current t
 
 `/music lyrics` includes attributed historical public-domain texts for *Twinkle, Twinkle, Little Star* and *Auld Lang Syne* out of the box. For a broader catalog, set `jamendo_client_id` to your [Jamendo API](https://developer.jamendo.com/v3.0/tracks) client ID and restart. Afterhours requests provider-supplied lyrics, matches both title and artist, and displays only supported CC BY / BY-SA results with artist, source and license. A recording without a match gets an unavailable message. Use `page` for long lyrics.
 
-Recorded YouTube tracks are read through the provider’s buffered media reader, including audio formats without standalone URLs. FFmpeg reads from a per-track loopback endpoint; it does not need the FFmpeg `async` protocol. Live streams use their HTTPS HLS manifest. `enable_music_read_ahead=false` reduces the reader’s buffer size. Set `ffmpeg_path` if the host’s binary is not on PATH. `/music status` shows voice latency while playing and the most recent failure category for up to an hour after playback stops. If YouTube restricts a recording or declines playback from the host, the bot reports it. The listening presence is independent of voice playback.
+For `/play` and the legacy prefix, a title search checks up to four distinct YouTube results in order. If a result has no suitable format or the reader cannot prepare YouTube’s player, it can select the next match before connecting to voice. The panel and queue show the recording actually selected. Pasting a video URL always selects that exact ID. Recordings, HLS live audio and DASH live audio use the buffered reader and a per-track loopback endpoint for FFmpeg. `enable_music_read_ahead=false` reduces the reader’s buffer size. Set `ffmpeg_path` if FFmpeg is not on PATH. The listening presence is independent of voice playback.
 
 The voice encoder prefers native `@discordjs/opus`; `opusscript` provides a portable fallback on hosts where that native module cannot load.
+
+### When the YouTube player changes
+
+`PLAYER_SOLVE_FAILED` means the installed reader could not prepare YouTube’s current player. It does not mean the song is silent or that FFmpeg or Discord voice failed. `/music status` shows this code and the player revision when known, for up to an hour. On the **bot host**, run `npm run music:check -- VIDEO_ID` (or pass a YouTube video URL) to resolve the exact recording and decode a short audio sample without joining Discord.
+
+For exact links affected by a player compatibility failure, install a current [yt-dlp release](https://github.com/yt-dlp/yt-dlp#installation) on the bot host. On Windows: `winget install --id yt-dlp.yt-dlp --exact`. Put the executable on the bot service’s PATH, or set `yt_dlp_path` to its full path in `.env`, then restart. Verify that reader separately with `npm run music:check -- --backup VIDEO_ID`. It is optional for normal playback and uses public on-demand audio. Only at playback does it buffer the selected recording, with a 24 MiB limit and at most three backup buffers per process. Large recordings and live streams use the primary reader. Both readers can still be affected by availability, regional restrictions or requests declined by the host’s upstream connection.
 
 ## Troubleshooting Discord interactions
 

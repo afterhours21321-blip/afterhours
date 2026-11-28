@@ -126,8 +126,12 @@ async function play_track(source, query, station, playlist) {
   health.pending.set(metadata, request);
   pending_plays.add(guild_id);
   try {
-    const input = playlist ? await distube.createCustomPlaylist(playlist.urls, { member, metadata, name:playlist.name, parallel:false }) : track_query;
-    if (playlist && member.voice.channelId !== voice_channel.id) return t("You left the voice channel while the playlist loaded.","Kamu meninggalkan kanal suara saat daftar putar dimuat.");
+    const search = !playlist && !track_query.startsWith("https://www.youtube.com/") && distube.plugins?.find(plugin => plugin.searchPlayable);
+    const input = playlist ? await distube.createCustomPlaylist(playlist.urls, { member, metadata, name:playlist.name, parallel:false })
+      : search ? await search.searchPlayable(track_query, { member, metadata }) : track_query;
+    if ((playlist || search) && member.voice.channelId !== voice_channel.id) return t("You left the voice channel while the music loaded.","Kamu meninggalkan kanal suara saat musik dimuat.");
+    const active_voice = get_queue_voice_id(guild, distube.getQueue(guild_id));
+    if (active_voice && active_voice !== voice_channel.id) return t("Join my voice channel to add a track.", "Masuk ke kanal suara saya untuk menambahkan lagu.");
     await distube.play(voice_channel, input, {
       textChannel: channel?.isSendable() ? channel : undefined,
       member,
@@ -193,7 +197,12 @@ async function run_music_action(source, action, value, panel_id) {
         ? t("Saved to `/music favorites`.","Disimpan di `/music favorites`.") : t("Already saved or your shelf is full.","Sudah tersimpan atau rak penuh.");
     }
     if (action === "queue") return { embeds: [create_queue_embed(queue, value, client)] };
-    if (action === "status") return { embeds: [create_status_embed(queue, client)] };
+    if (action === "status") {
+      const embed = create_status_embed(queue, client);
+      const last = health.recent_failure(guild.id);
+      if (last) embed.addFields({ name: t("Recent playback failure", "Kegagalan pemutaran terbaru"), value: health.diagnostic_text(last, t) });
+      return { embeds: [embed] };
+    }
     return { embeds: [create_now_playing_embed(queue, client)] };
   }
   if (!in_voice) return t("Join my voice channel to control playback.", "Masuk ke kanal suara saya untuk mengontrol pemutaran.");

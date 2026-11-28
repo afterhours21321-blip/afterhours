@@ -40,7 +40,10 @@ function register_music_events(distube) {
   distube.on(music_events.FINISH_SONG, (_queue, song) => song?.plugin?.source?.release?.(song));
 
   distube.on(music_events.DELETE_QUEUE, queue => {
-    for (const plugin of distube.plugins ?? []) plugin.source?.release_guild?.(queue.id);
+    for (const plugin of distube.plugins ?? []) {
+      plugin.cancel_loading?.(queue.id);
+      plugin.source?.release_guild?.(queue.id);
+    }
     voice_hooks.get(queue)?.();
     voice_hooks.delete(queue);
     void refresh_music_panel(queue);
@@ -49,6 +52,7 @@ function register_music_events(distube) {
 
   distube.on(music_events.ERROR, async (error, queue, song) => {
     if (!queue) return log_error("distube playback", error);
+    if (queue.stopped && error.code === "QUEUE_STOPPED") return;
     const { failure, handled, underlying } = health.event_failure(queue, song, error);
     song?.plugin?.source?.release?.(song);
     log_error(`distube playback [${failure.kind}]`, underlying);
@@ -63,5 +67,4 @@ function register_music_events(distube) {
     }
   });
 }
-
 module.exports = { register_music_events };

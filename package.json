@@ -1,11 +1,12 @@
 {
   "name": "afterhours",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "a chill discord hangout",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "server:setup": "node scripts/setup_server.js",
+    "music:check": "node scripts/check_music.js",
     "test": "node --test"
   },
   "engines": {

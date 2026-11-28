@@ -13,7 +13,15 @@ function create_audio_source() {
       return;
     }
     const size = item.media.format.contentLength;
-    const seekable = Boolean(item.media.format.url && Number.isSafeInteger(size) && size > 0);
+    const { isLive, isHLS, targetDurationSec } = item.media.format;
+    const seekable = Boolean(
+      !isLive &&
+        !isHLS &&
+        targetDurationSec == null &&
+        (item.media.seekable ?? item.media.format.url) &&
+        Number.isSafeInteger(size) &&
+        size > 0
+    );
     let range;
     const headers = {
       "Content-Type": item.media.format.mimeType.split(";")[0],
@@ -79,6 +87,7 @@ function create_audio_source() {
       handles.delete(path);
       if (song.stream?.url === item.url) delete song.stream.url;
       for (const controller of item.active) controller.abort();
+      item.media.dispose?.();
     }
   }
   return {
