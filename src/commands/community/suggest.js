@@ -12,7 +12,8 @@ module.exports = {
     .setName("suggest")
     .setDescription("Post an idea for the community to vote on")
     .addStringOption(option => option
-      .setName("idea").setDescription("What should the server try?").setMaxLength(1000).setRequired(true)),
+      .setName("idea").setDescription("What should the server try?").setMaxLength(1000).setRequired(true))
+    .addStringOption(o=>o.setName("category").setDescription("Board category").addChoices(...["general","music","events","games"].map(value=>({name:value,value})))),
 
   async execute(interaction) {
     const { client, guild, user } = interaction;
@@ -43,7 +44,7 @@ module.exports = {
       poll: create_poll(t("Should we try this suggestion?", "Apakah kita perlu mencoba saran ini?"),
         t(["Yes", "No", "Needs discussion"], ["Ya", "Tidak", "Perlu dibahas"]), 48)
     });
-    client.store.add_idea(guild.id,channel.id,message.id);
+    client.store.add_idea(guild.id,channel.id,message.id,Date.now(),interaction.options.getString("category") || "general");
     client.store.increment_count?.(guild.id,"polls");
     return interaction.editReply(t(`Suggestion posted: ${message.url}`, `Saran dikirim: ${message.url}`));
   }

@@ -40,8 +40,8 @@ function create_topics(t) {
     },
     social: {
       label: t("Levels & social", "Level & sosial"), emoji: "✨", tone: "gold", title: t("Get to know the room", "Kenali anggota lain"),
-      description: t("Chat earns 20 XP, up to once a minute. Give someone a reputation point with `/rep`.",
-        "Obrolan memberi 20 XP, maksimal sekali per menit. Berikan poin reputasi dengan `/rep`."),
+      description: t("Earn chat XP at this server’s configured rate. Give someone a reputation point with `/rep`.",
+        "Dapatkan XP obrolan sesuai pengaturan server. Berikan poin reputasi dengan `/rep`."),
       fields: [
         { name: t("Your place here", "Peringkatmu"), value: "`/rank`, `/leaderboard xp`, `/leaderboard rep`, `/profile view`, `/profile customization`" },
         { name: t("Say something nice", "Berikan apresiasi"), value: t("`/compliment` sends appreciation. `/avatar` shows a member's profile picture.",

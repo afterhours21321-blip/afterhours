@@ -44,16 +44,12 @@ async function sync_order(client, order, require_status = false, expire_missing 
 
 async function open_checkout(client, guild_id, discord_id, product, payment_method = "all", now = Date.now()) {
   const store = client.store;
-  const existing = store.get_pending_checkout(guild_id, discord_id, product.product_id, payment_method, now - checkout_window_ms);
-  if (existing) return { order: existing, ...(!existing.checkout_url && { unconfirmed: true }) };
-  const [latest] = store.list_orders(guild_id, discord_id);
-  if (latest && now - latest.created_at < 10_000) return { retry: true };
-
   const order = {
     order_id: `ah_${random_uuid().replaceAll("-", "")}`, guild_id, discord_id,
     product_id: product.product_id, amount: product.amount, payment_method, created_at: now
   };
-  if (!store.reserve_order(order)) return { sold_out: true };
+  const existing=store.prepare_checkout(order,now-checkout_window_ms);
+  if(existing) return existing;
   let url;
   try { url = await client.payments.gateway.create_checkout(order, product); }
   catch (error) {

@@ -15,7 +15,8 @@ module.exports = require("../../services/command_tools").extend_command({
     .addSubcommand(command => command.setName("panel").setDescription("Post the ticket button in this channel (Manage Server)"))
     .addSubcommand(command => command.setName("disable").setDescription("Stop new tickets without deleting existing ones (Manage Server)"))
     .addSubcommand(command => command.setName("open").setDescription("Open a private support ticket")
-       .addStringOption(option => option.setName("subject").setDescription("Optional topic for support staff").setMaxLength(200)))
+      .addStringOption(option => option.setName("subject").setDescription("Optional topic for support staff").setMaxLength(200))
+      .addStringOption(o=>o.setName("kind").setDescription("Guidance for your ticket").addChoices(...["general","order","report"].map(value=>({name:value,value})))) )
     .addSubcommand(command => command.setName("follow_up").setDescription("Open a fresh private conversation about your last closed ticket"))
     .addSubcommand(command => command.setName("close").setDescription("Close this ticket and archive the channel for staff")),
 
@@ -23,7 +24,7 @@ module.exports = require("../../services/command_tools").extend_command({
     const { client, guild, options } = interaction;
     const t = get_translator(interaction);
     const action = options.getSubcommand();
-    if (action === "open") return open_ticket(interaction, options.getString("subject")?.trim());
+    if (action === "open") return open_ticket(interaction, options.getString("subject")?.trim(),options.getString("kind") || "general");
     if (action === "follow_up") {
       const last = client.store.last_closed_ticket(guild.id,interaction.user.id);
       if (!last) return reply_private(interaction,t("No previous ticket here. Use `/ticket open` to start one.", "Belum ada tiket sebelumnya. Mulai dengan `/ticket open`."));

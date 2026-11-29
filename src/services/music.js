@@ -249,7 +249,6 @@ async function run_music_action(source, action, value, panel_id) {
   if (action === "queue_page") {
     if (!queue || queue_token(queue) !== value.token) return t("That session has ended. Open `/music queue` again.", "Sesi itu sudah berakhir. Buka `/music queue` lagi.");
     action = "queue";
-    value = value.page;
   }
   if (action === "stop" && !queue?.songs.length && can_control(source, get_member(source)) && requests.cancel(client.distube,guild.id,voice => voice === get_member(source)?.voice?.channelId)) {
     return t("Stopped pending requests for your voice room.","Permintaan tertunda di kanal suaramu dihentikan.");
@@ -274,7 +273,10 @@ async function run_music_action(source, action, value, panel_id) {
       return client.store.save_favorite(guild.id,user.id,url,(song.name || url).slice(0,100))
         ? t("Saved to `/music favorites`.","Disimpan di `/music favorites`.") : t("Already saved or your shelf is full.","Sudah tersimpan atau rak penuh.");
     }
-    if (action === "queue") return { embeds: [create_queue_embed(queue, value, client)], components: queue_navigation(queue, value, t) };
+    if (action === "queue") {
+      const page = typeof value === "number" ? value : value?.page, owner = value?.mine ? user.id : null;
+      return { embeds:[create_queue_embed(queue,page,client,owner)],components:queue_navigation(queue,page,t,owner) };
+    }
     if (action === "status") {
       const embed = create_status_embed(queue, client);
       const last = health.recent_failure(guild.id);
@@ -288,6 +290,10 @@ async function run_music_action(source, action, value, panel_id) {
   if (!can_control(source, member)) return t("Playback controls are reserved for the configured DJ role or server managers.", "Kontrol pemutaran hanya untuk peran DJ atau pengelola server.");
 
   try {
+    if(action === "vote_skip") {
+      if(client.store?.get_settings?.(guild.id)?.dj_role_id) return t("Skip voting is off in DJ mode. Ask a DJ to use /skip.","Voting nonaktif dalam mode DJ. Minta DJ menjalankan /skip.");
+      return await require("./skip_vote").vote_skip(queue,(source.user ?? source.author).id,t);
+    }
     if (["skip", "previous", "jump"].includes(action)) {
       let song;
       if (action === "jump") {

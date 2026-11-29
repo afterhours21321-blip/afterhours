@@ -2,6 +2,7 @@ const { add_columns, queries } = require("./sql");
 const { post_records } = require("./release_store");
 
 const defaults = {
+  quest_target: 0, xp_points:20,xp_minutes:1,
   language: "en", banner_url: null, lounge_hub_id: null, ticket_category_id: null, ticket_staff_role_id: null,
   prefix: "S!", timezone: "UTC", quiet_start: null, quiet_end: null, announcements_id: null, confessions_id: null,
   ai_member_seconds: 10, ai_global_seconds: 0, rep_board: 1, transcript_days: 30, transcript_access: "staff",
@@ -108,10 +109,6 @@ function create_feature_store(database) {
     `),
     order: database.prepare("SELECT * FROM store_orders WHERE order_id = ?"),
     orders: database.prepare("SELECT * FROM store_orders WHERE guild_id = ? AND discord_id = ? ORDER BY created_at DESC LIMIT 10"),
-    pending_checkout: database.prepare(`
-      SELECT * FROM store_orders WHERE guild_id = ? AND discord_id = ? AND product_id = ? AND payment_method = ? AND status = 'pending'
-       AND created_at > ? ORDER BY created_at DESC LIMIT 1
-    `),
     add_order: database.prepare(`
       INSERT INTO store_orders (order_id, guild_id, discord_id, product_id, amount, payment_method, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
@@ -180,8 +177,6 @@ function create_feature_store(database) {
     set_product: (guild_id, product_id, name, amount, active) => statements.set_product.run(guild_id, product_id, name, amount, active ? 1 : 0),
     get_order: order_id => statements.order.get(order_id),
     list_orders: (guild_id, discord_id) => statements.orders.all(guild_id, discord_id),
-    get_pending_checkout: (guild_id, discord_id, product_id, method, after) =>
-      statements.pending_checkout.get(guild_id, discord_id, product_id, method, after),
     add_order: order => statements.add_order.run(order.order_id, order.guild_id, order.discord_id, order.product_id, order.amount,
       order.payment_method ?? "all", order.created_at),
     set_checkout_url: (order_id, url) => statements.set_checkout.run(url, order_id),

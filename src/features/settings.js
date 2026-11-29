@@ -7,11 +7,14 @@ const { announce_release, update_channel } = require("../services/releases");
 const { private_flags } = require("../services/command_tools");
 const { mention_guard } = require("./mention_guard");
 const { command_metrics } = require("../services/command_metrics");
+const { scheduler_health } = require("../services/scheduler");
 
 const actions = {
+  weekly_goal:["Set distinct daily puzzle solvers needed for a community stamp bonus (0 disables new weeks)",integer("solvers","Target for the next unstarted UTC week",{min:0,max:100,required:true})],
   health: ["See gateway latency, provider availability and aggregate command health for this session"],
-  mention_guard: ["Configure Discord’s native mention-spam guard (Manage Server)", integer("limit", "Unique role/user mention limit, 0 turns off the Afterhours rule", {required:true,min:0,max:50})],
-  xp: ["Set whether ordinary chat earns XP and posts level-up notices", bool("enabled", "Award chat XP", {required:true}), bool("notices", "Post level-up notices")],
+  mention_guard: ["Configure Discord’s native mention-spam guard (Manage Server)", integer("limit", "Unique role/user mention limit, 0 turns off the Afterhours rule", {required:true,min:0,max:50}),bool("raid_protection","Enable Discord’s mention raid protection")],
+  spam_guard:["Enable or disable Afterhours’ native Discord spam rule (Manage Server)",bool("enabled","Block messages detected by Discord as spam",{required:true})],
+  xp: ["Configure chat XP, cooldown and level-up notices", bool("enabled", "Award chat XP", {required:true}), bool("notices", "Post level-up notices"),integer("points","XP per eligible chat message",{min:5,max:50}),integer("minutes","Minimum minutes between chat awards",{min:1,max:15})],
   dj: ["Restrict playback controls to a DJ role and managers, or omit the role for shared controls",
     sub => sub.addRoleOption(o => o.setName("role").setDescription("DJ role for this server"))],
   server_layout: ["Connect or create the server guide, music channel, voice hub, updates and private ticket desk"],
@@ -39,23 +42,31 @@ const actions = {
 };
 async function execute(i, action) {
   if (!staff(i)) return staff_only(i);
-  if (action === "mention_guard") return mention_guard(i);
+  if (action === "mention_guard" || action === "spam_guard") return mention_guard(i);
   const t = get_translator(i),
     s = i.client.store,
     g = i.guildId,
     o = i.options;
+  if (action === "weekly_goal") {
+    s.set_settings(g,{quest_target:o.getInteger("solvers",true)});
+    return reply_private(i,t("Weekly goal saved. An already started week keeps its original target. See /profile journal.","Target disimpan. Pekan yang berjalan tetap memakai target awal. Lihat /profile journal."));
+  }
   if (action === "health") {
     const stats = command_metrics(i.guild), ping = i.client.ws?.ping;
+    const schedule = scheduler_health(i.client);
     return send_card(i,card(i, t("Operations", "Operasi"),t("Session health", "Kesehatan sesi"),
       t("This server since startup. Counts contain no names, command arguments or messages.", "Server ini sejak bot dimulai. Hitungan tidak menyimpan nama, argumen perintah, atau pesan."), "blue").addFields(
       { name:"Gateway", value: Number.isFinite(ping) && ping >= 0 ? `${ping} ms` : "—", inline:true },
+      { name:"SQLite",value:`${t("Schema","Skema")} v${s.schema_version()}`,inline:true },
+      { name:t("Scheduler tick","Pemeriksaan jadwal"),value:schedule?.running ? t("Running","Berjalan") : schedule?.last ? `<t:${Math.floor(schedule.last/1000)}:R>` : t("Waiting","Menunggu"),inline:true },
       { name:t("Slash requests / failures", "Permintaan slash / gagal"), value:`${stats.requests} / ${stats.errors}`, inline:true },
       { name:t("Mean completion", "Rata-rata penyelesaian"), value:`${stats.mean_ms} ms`, inline:true },
       { name:t("AI provider configured", "Layanan AI dikonfigurasi"), value: i.client.groq_chat ? t("Yes", "Ya") : t("No", "Tidak"), inline:true }), true);
   }
   if (action === "xp") {
     const notices = o.getBoolean("notices");
-    s.set_settings(g, { chat_xp: Number(o.getBoolean("enabled", true)), ...(notices != null && { level_notices: Number(notices) }) });
+    const points=o.getInteger("points"),minutes=o.getInteger("minutes");
+    s.set_settings(g, { chat_xp: Number(o.getBoolean("enabled", true)), ...(notices != null && { level_notices: Number(notices) }),...(points!=null && {xp_points:points}),...(minutes!=null && {xp_minutes:minutes}) });
     return reply_private(i, t("Chat XP settings saved.", "Pengaturan XP obrolan disimpan."));
   }
   if (action === "dj") {
@@ -88,28 +99,7 @@ async function execute(i, action) {
     return reply_private(i,t(`Release notes go to <#${target.id}> once per release, outside quiet hours.`,`Catatan rilis dikirim ke <#${target.id}> sekali per rilis, di luar jam tenang.`));
   }
   if (action === "overview") {
-    const cfg = s.get_settings(g),
-      ai = s.get_ai_chat_channel(g),
-      updates = update_channel(i.guild,cfg),
-      off = t("Off", "Nonaktif");
-    const fields = [
-      [t("Chat XP / notices", "XP obrolan / notifikasi"), [cfg.chat_xp, cfg.level_notices].map(on => on ? t("On", "Aktif") : off).join(" / ")],
-      [t("DJ role", "Peran DJ"), cfg.dj_role_id ? `<@&${cfg.dj_role_id}>` : t("Shared controls", "Kontrol bersama")],
-      [t("AI room", "Kanal AI"), ai ? `<#${ai}>` : off],
-      [t("Member / server cooldown", "Jeda anggota / server"), `${cfg.ai_member_seconds}s / ${cfg.ai_global_seconds}s`],
-      [t("Timezone", "Zona waktu"), cfg.timezone],
-      [t("Quiet hours", "Jam tenang"), cfg.quiet_start ? `${cfg.quiet_start}–${cfg.quiet_end}` : off],
-      [t("Prefix", "Awalan"), `\`${cfg.prefix}\``],
-      [t("Reputation board", "Peringkat reputasi"), cfg.rep_board ? t("On", "Aktif") : off],
-      [t("Release notes", "Catatan rilis"), updates ? `<#${updates.id}>` : off]
-    ];
-    return send_card(
-      i,
-      card(i, t("Control room", "Ruang kontrol"), i.guild.name, null, "blue").addFields(
-        fields.map(([name, value]) => ({ name, value, inline: true }))
-      ),
-      true
-    );
+    return require("./settings_dashboard").settings_dashboard(i);
   }
   if (action === "ai_channel") {
     const ch = o.getChannel("channel");

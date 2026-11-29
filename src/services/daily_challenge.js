@@ -17,7 +17,7 @@ function feedback(code, guess) {
   return { exact, misplaced: [...guess].filter(digit => code.includes(digit)).length - exact };
 }
 
-function create_challenge_store(db) {
+function create_challenge_store(db,contribution) {
   const { stmt, transaction } = queries(db);
   function challenge(g, u, guess, now = Date.now()) {
     const day = Math.floor(now / day_ms),
@@ -38,6 +38,7 @@ function create_challenge_store(db) {
         guesses.push(guess);
         solved = code === guess;
         if (solved) {
+          contribution(g,u,now);
           weekly++;
           wins++;
           reward = daily_reward + (weekly === 3 ? weekly_reward : 0);

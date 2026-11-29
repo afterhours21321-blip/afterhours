@@ -1,4 +1,5 @@
 const { createHash: create_hash, timingSafeEqual: timing_safe_equal } = require("node:crypto");
+const { read_text } = require("./provider_body");
 
 const checkout_origin = "https://app.sandbox.midtrans.com";
 const status_origin = "https://api.sandbox.midtrans.com";
@@ -26,7 +27,7 @@ function create_midtrans_gateway(server_key, fetch_request = fetch) {
     if (!response.ok) throw Object.assign(new Error(`Midtrans sandbox returned HTTP ${response.status}`), { status: response.status });
 
     try {
-      return await response.json();
+      return JSON.parse(await read_text(response,128000));
     } catch {
       throw new Error("Midtrans sandbox returned an invalid response");
     }

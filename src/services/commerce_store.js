@@ -10,11 +10,37 @@ function create_commerce_store(db) {
     CREATE VIEW IF NOT EXISTS inventory_summary AS SELECT p.*,
       COUNT(CASE WHEN o.status='paid' THEN 1 END) AS sales, COUNT(CASE WHEN o.status='pending' THEN 1 END) AS reserved
       FROM store_products p LEFT JOIN store_orders o ON o.guild_id=p.guild_id AND o.product_id=p.product_id GROUP BY p.guild_id,p.product_id;`);
-  const inventory_item = (g, id) => stmt("SELECT * FROM inventory_summary WHERE guild_id=? AND product_id=?").get(g, id);
+  const inventory_item = (g, id) =>
+    stmt("SELECT * FROM inventory_summary WHERE guild_id=? AND product_id=?").get(g, id);
+
+  function reserve(order) {
+    const item = inventory_item(order.guild_id, order.product_id);
+    if (
+      !item?.active ||
+      item.amount !== order.amount ||
+      (item.stock_limit != null && item.sales + item.reserved >= item.stock_limit)
+    )
+      return false;
+    stmt(`INSERT INTO store_orders(order_id,guild_id,discord_id,product_id,amount,payment_method,status,created_at)
+      VALUES(?,?,?,?,?,?,'pending',?)`).run(
+      order.order_id,
+      order.guild_id,
+      order.discord_id,
+      order.product_id,
+      order.amount,
+      order.payment_method,
+      order.created_at
+    );
+    return true;
+  }
 
   return {
     inventory: g => stmt("SELECT * FROM inventory_summary WHERE guild_id=? ORDER BY product_id").all(g),
-    catalog_page: (g,page) => stmt("SELECT * FROM inventory_summary WHERE guild_id=? AND active=1 ORDER BY product_id LIMIT 10 OFFSET ?").all(g,(page-1)*10),
+    catalog_page: (g, page) =>
+      stmt("SELECT * FROM inventory_summary WHERE guild_id=? AND active=1 ORDER BY product_id LIMIT 10 OFFSET ?").all(
+        g,
+        (page - 1) * 10
+      ),
     stock_limit(g, id, limit) {
       if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0)) return false;
       return transaction(() => {
@@ -24,23 +50,24 @@ function create_commerce_store(db) {
         return true;
       });
     },
-    reserve_order(order) {
-      return transaction(() => {
-        const item = inventory_item(order.guild_id, order.product_id);
-        if (!item?.active || item.amount !== order.amount || (item.stock_limit != null && item.sales + item.reserved >= item.stock_limit)) return false;
-        stmt(`INSERT INTO store_orders(order_id,guild_id,discord_id,product_id,amount,payment_method,status,created_at)
-          VALUES(?,?,?,?,?,?,'pending',?)`).run(
-          order.order_id,
-          order.guild_id,
-          order.discord_id,
-          order.product_id,
-          order.amount,
-          order.payment_method,
-          order.created_at
-        );
-        return true;
-      });
-    },
+    reserve_order: order => transaction(() => reserve(order)),
+    prepare_checkout: (order, after) =>
+      transaction(() => {
+        const existing = stmt(
+          `SELECT * FROM store_orders WHERE guild_id=? AND discord_id=? AND product_id=? AND payment_method=? AND status='pending' AND created_at>? ORDER BY created_at DESC LIMIT 1`
+        ).get(order.guild_id, order.discord_id, order.product_id, order.payment_method, after);
+        if (existing && existing.amount !== order.amount) return { price_changed: true };
+        if (existing) return { order: existing, ...(!existing.checkout_url && { unconfirmed: true }) };
+        if (
+          stmt("SELECT 1 FROM store_orders WHERE guild_id=? AND discord_id=? AND created_at>? LIMIT 1").get(
+            order.guild_id,
+            order.discord_id,
+            order.created_at - 10000
+          )
+        )
+          return { retry: true };
+        return reserve(order) ? null : { sold_out: true };
+      }),
     stale_reservations: (g, before, now) =>
       stmt(`UPDATE store_orders SET stock_checked_at=? WHERE order_id IN (
       SELECT o.order_id FROM store_orders o JOIN store_products p USING(guild_id,product_id)

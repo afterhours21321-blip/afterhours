@@ -7,6 +7,7 @@ const { sync_order } = require("./orders");
 const { checkout_window_ms } = require("./midtrans");
 const { announce_release } = require("./releases");
 const { deliver_reminders } = require("./reminders");
+const { createHash } = require("node:crypto");
 
 async function announce(guild, now) {
   const { store } = guild.client,
@@ -25,9 +26,11 @@ async function announce(guild, now) {
         `[${clean(event.title)}](https://discord.com/channels/${g}/${event.channel}/${event.message})  ·  ${stamp(event.starts)}`
       );
     try {
-      await ch.send({ embeds: [embed], allowedMentions: { parse: [] }, nonce: event.id, enforceNonce: true });
-      store.mark_reminded(event.id, event.starts);
+      if (!store.claim_event_reminder(event.id,event.starts)) continue;
+      const nonce=createHash("sha256").update(`${event.id}:${event.starts}`).digest("hex").slice(0,24);
+      await ch.send({ embeds: [embed], allowedMentions: { parse: [] }, nonce, enforceNonce: true });
     } catch (error) {
+      if ([403,429].includes(error.status)) store.release_event_reminder(event.id,event.starts);
       log_error("event reminder", error);
     }
   }
@@ -52,18 +55,32 @@ async function announce(guild, now) {
     }
   }
 }
+const schedules = new WeakMap();
+function scheduler_health(client) {
+  const state = schedules.get(client);
+  return state ? {last:state.last, running:state.running} : null;
+}
+function stop_scheduler(client) {
+  clearInterval(schedules.get(client)?.timer ?? client.scheduler);
+  schedules.delete(client);
+}
 function start_scheduler(client) {
+  if (schedules.has(client)) return schedules.get(client).timer;
+  const state = {last:null,running:false,timer:null};
+  schedules.set(client,state);
   let busy = false;
   const retry_release = new Map();
   async function tick() {
     if (busy || !client.isReady()) return;
     busy = true;
+    state.running = true;
     try {
       const now = Date.now();
       client.store.prune_ephemeral(now);
       client.store.purge_transcripts(now);
       client.store.purge_cases(now);
       client.store.prune_reminders(now);
+      client.store.prune_quests(now);
       for (const guild of client.guilds.cache.values()) if (guild.available) {
         try {
           if (now >= (retry_release.get(guild.id) ?? 0)) await announce_release(guild, now);
@@ -90,10 +107,13 @@ function start_scheduler(client) {
       log_error("Afterhours scheduler", error);
     } finally {
       busy = false;
+      state.last=Date.now();
+      state.running=false;
     }
   }
   const scheduled = () => client.runtime ? client.runtime.run(tick) : tick();
   void scheduled();
-  return setInterval(scheduled, 60000).unref();
+  state.timer=setInterval(scheduled, 60000).unref();
+  return state.timer;
 }
-module.exports = { announce, start_scheduler };
+module.exports = { announce, start_scheduler, stop_scheduler, scheduler_health };

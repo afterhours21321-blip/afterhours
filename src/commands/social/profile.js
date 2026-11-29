@@ -32,6 +32,8 @@ const base = {
       );
 
     if (profile.accent) embed.setColor(profile.accent);
+    const title=interaction.client.store.profile_title(interaction.guildId,user.id);
+    if (title) embed.addFields({name:t("Title","Gelar"),value:title,inline:true});
     embed.addFields({ name: t(`Next: level ${level + 1}`, `Berikutnya: level ${level + 1}`), value: `${create_progress_bar(progress_xp, needed_xp)}  ${progress_xp} / ${needed_xp} XP` });
     const badges = interaction.client.store.badges(interaction.guildId,user.id);
     if (badges.length) embed.addFields({name:t("Badge shelf","Rak lencana"),value:badges.slice(0,3).join("  ·  ")});
@@ -41,14 +43,24 @@ const base = {
 
 module.exports = extend_command(base,{
   actions:{
+    preferences:["Set your private clock and level-up notification preferences in this server",text("zone","IANA zone, or server to use the server clock",{max:80}),bool("level_notices","Announce your chat level-ups when enabled by staff")],
+    journal:["Explore personal milestones, claim stamps and unlock profile titles"],
     listening:["See your private recent YouTube requests or change history consent", bool("save", "Save up to 25 track starts; false erases your history"), page],
     quests:["See your private daily puzzle and weekly XP quest"],
     badges:["Browse a member’s earned badges",member_option("member","Member to view (default: you)"),page],
     customization:["Personalize your public profile card",text("accent","Hex color, e.g. #AD91FF",{max:7}),text("bio","Short public bio",{max:160}),bool("reset","Restore your default card")]
   },
   execute(i,action) {
+    if (action === "journal") return require("../../features/member_journal").open_journal(i);
     if (action === "quests") return require("../../features/challenge").show_challenge(i);
     const s = i.client.store, t = get_translator(i), g = i.guildId, u = i.user.id, o = i.options;
+    if (action === "preferences") {
+      const old=s.preferences(g,u), raw=o.getString("zone")?.trim(), notices=o.getBoolean("level_notices") ?? Boolean(old.level_notices);
+      const zone=raw==="server" ? null : raw ? require("../../services/clock").timezone(raw) : old.zone;
+      if(raw && raw!=="server" && !zone) return reply_private(i,t("Use an IANA time zone such as Asia/Jakarta, or server.","Gunakan zona IANA seperti Asia/Jakarta, atau server."));
+      if(raw || o.getBoolean("level_notices")!=null) s.set_preferences(g,u,zone,notices);
+      return send_card(i,card(i,t("Preferences","Preferensi"),t("Your server preferences","Preferensimu di server"),`${t("Clock","Jam")}: **${zone ?? t("Server default","Bawaan server")}**\n${t("Chat level notices","Notifikasi level")}: **${notices?t("On","Aktif"):t("Off","Nonaktif")}**`,"blue"),true);
+    }
     if (action === "listening") {
       const save = o.getBoolean("save");
       if (save != null) s.set_history(g,u,save);

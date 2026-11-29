@@ -91,7 +91,7 @@ function create_ticket_card(interaction, subject) {
   return { embeds: [embed], components: [new action_row_builder().addComponents(button)] };
 }
 
-async function open_ticket(interaction, subject) {
+async function open_ticket(interaction, subject, kind="general") {
   const { client, guild, user } = interaction;
   const t = get_translator(interaction);
   const store = client.store;
@@ -132,7 +132,12 @@ async function open_ticket(interaction, subject) {
       throw error;
     }
 
-    try { await channel.send(create_ticket_card(interaction, subject)); }
+    try {
+      const payload=create_ticket_card(interaction,subject);
+      const intro=store.ticket_intro(guild.id,kind);
+      if (intro) payload.embeds[0].addFields({name:t("Getting started","Langkah awal"),value:escape_markdown(intro).slice(0,1024)});
+      await channel.send({...payload,allowedMentions:{parse:[]}});
+    }
     catch (error) {
       log_error("ticket header",error);
       return reply_private(interaction,t(`Your ticket is <#${channel.id}>. I couldn’t post its controls. Staff: check Send Messages and Embed Links; /ticket close still works.`,

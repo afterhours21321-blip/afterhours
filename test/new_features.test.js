@@ -105,7 +105,8 @@ test("tickets deny public access, prevent duplicates, and archive instead of del
 
   const creations = [];
   const edits = [];
-  const channel = { id: "ticket", async send() {}, permissionOverwrites: { async edit(...args) { edits.push(args); } } };
+  const headers=[];
+  const channel = { id: "ticket", async send(payload) {headers.push(payload);}, permissionOverwrites: { async edit(...args) { edits.push(args); } } };
   guild.channels.create = async options => {
     creations.push(options);
     guild.channels.cache.set(channel.id, channel);
@@ -119,7 +120,9 @@ test("tickets deny public access, prevent duplicates, and archive instead of del
     async reply(payload) { replies.push(payload); }
   };
 
-  await open_ticket(interaction, "Help with a test order");
+  store.set_ticket_intro(guild.id,"order","Supply the order reference");
+  await open_ticket(interaction, "Help with a test order","order");
+  assert.equal(headers[0].embeds[0].data.fields.at(-1).value,"Supply the order reference");
   await open_ticket(interaction);
   assert.equal(creations.length, 1);
   assert.deepEqual(creations[0].permissionOverwrites.find(entry => entry.id === guild.id).deny, [permissions.ViewChannel]);

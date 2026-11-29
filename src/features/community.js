@@ -1,6 +1,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits: P } = require("discord.js");
 const {
   text,
+  integer,
   bool,
   channel,
   member,
@@ -21,6 +22,7 @@ const { event_time, birthday_day, timezone, time_pattern } = require("../service
 
 const badge_name = text("badge", "Badge name from /community badge_types", { required: true, max: 32 });
 const actions = {
+  event_capacity: ["Set seats for an event in this channel; 0 removes the limit (Manage Server)",text("id","Event reference",{required:true,max:20}),integer("seats","Maximum confirmed guests",{required:true,min:0,max:1000})],
   time: ["Convert a local date to a Discord timestamp everyone can read", text("date", "YYYY-MM-DD HH:mm", {required:true,max:16}), text("zone", "IANA time zone (defaults to the server clock)", {max:80})],
   event_edit: ["Edit an upcoming event in its original channel (Manage Server)", text("id", "Event reference from the event card", {required:true,max:20}),
     text("title", "New title", {max:80}), text("description", "New event details", {max:800}), text("date", "New local date as YYYY-MM-DD HH:mm", {max:16})],
@@ -29,7 +31,7 @@ const actions = {
     "Post an event with RSVP buttons in this channel (Manage Server)",
     text("title", "Event name", { required: true, max: 80 }),
     text("date", "YYYY-MM-DD HH:mm in the server timezone", { required: true, max: 16 }),
-    text("description", "What is planned?", { required: true, max: 800 })
+    text("description", "What is planned?", { required: true, max: 800 }),integer("seats","Optional capacity; additional guests join the waitlist",{min:1,max:1000})
   ],
   event_list: ["Browse upcoming events you can access", page],
   birthday: [
@@ -68,9 +70,11 @@ function event_view(i, event, count) {
   const t = get_translator(i);
   const embed = card(i, t("Calendar", "Kalender"), event.title, clean(event.description), "mint").addFields(
     { name: t("When", "Waktu"), value: `${stamp(event.starts, "F")}\n${stamp(event.starts)}`, inline: true },
-    { name: t("Going", "Akan hadir"), value: String(count), inline: true }
+    { name: t("Going", "Akan hadir"), value: event.capacity ? `${count} / ${event.capacity}` : String(count), inline: true }
   );
   embed.setFooter({ text: `${t("Event reference", "Referensi acara")} · ${event.id}` });
+  if (event.capacity && !event.cancelled && event.starts>Date.now()) embed.addFields({name:t("Waitlist","Daftar tunggu"),value:String(i.client.store.waiting_count(event.id)),inline:true});
+  if (event.starts<=Date.now()) embed.addFields({name:t("Checked in","Sudah check-in"),value:String(i.client.store.checkin_count(event.id)),inline:true});
   if (event.cancelled) return { embeds: [embed.setTitle(`${t("Cancelled", "Dibatalkan")} · ${event.title}`).setColor(0xffc477)], components: [], allowedMentions: { parse: [] } };
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -83,6 +87,8 @@ function event_view(i, event, count) {
       .setLabel(t("Withdraw", "Batal ikut"))
       .setStyle(ButtonStyle.Secondary)
   );
+  row.addComponents(new ButtonBuilder().setCustomId(`rsvp:${event.id}:status`).setLabel(t("My RSVP","RSVP saya")).setStyle(ButtonStyle.Secondary));
+  row.addComponents(new ButtonBuilder().setCustomId(`rsvp:${event.id}:checkin`).setLabel(t("Check in","Check-in")).setStyle(ButtonStyle.Primary));
   return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
 }
 const refreshing = new Map();
@@ -104,17 +110,21 @@ async function handle_rsvp(i) {
     !event || event.cancelled ||
     event.channel !== i.channelId ||
     event.message !== i.message.id ||
-    event.starts <= Date.now() ||
-    !["yes", "no"].includes(choice)
+    (choice!=="checkin" && event.starts <= Date.now()) ||
+    !["yes", "no", "status","checkin"].includes(choice)
   ) {
     return reply_private(i, t("This RSVP is closed.", "RSVP ini sudah ditutup."));
   }
-  s.rsvp(id, i.user.id, choice === "yes");
   await i.deferReply(private_flags);
-  await refresh_event(i, id, () => i.message);
-  return i.editReply(
-    choice === "yes" ? t("You’re on the list.", "Kamu masuk daftar.") : t("Your RSVP is withdrawn.", "RSVP-mu dibatalkan.")
-  );
+  if(choice==="checkin") {
+    const changed=s.check_in(i.guildId,i.channelId,i.message.id,id,i.user.id);
+    if(changed) await refresh_event(i,id,()=>i.message);
+    return i.editReply(changed?t("Checked in. Enjoy the event!","Check-in berhasil. Selamat menikmati acara!"):t("Check-in is once per confirmed guest, during the first two hours after the event starts.","Check-in sekali per peserta terkonfirmasi, dalam dua jam pertama setelah acara dimulai."));
+  }
+  const result = s.register_event(i.guildId,i.channelId,i.message.id,id,i.user.id,choice);
+  if (result.changed) await refresh_event(i, id, () => i.message);
+  const replies = {going:t("You’re on the list.","Kamu masuk daftar."),waiting:t(`Waitlist position: **${result.position}**. Seats fill in joining order.`,`Posisi daftar tunggu: **${result.position}**. Kursi diisi sesuai urutan.`),closed:t("This RSVP is closed.","RSVP ini sudah ditutup."),none:choice === "no" ? t("Your RSVP is withdrawn.","RSVP-mu dibatalkan.") : t("You have not registered.","Kamu belum terdaftar.")};
+  return i.editReply(replies[result.state]);
 }
 
 async function execute(i, action) {
@@ -126,12 +136,20 @@ async function execute(i, action) {
     settings = s.get_settings(g);
   const say = (en, id) => reply_private(i, t(en, id));
   if (action === "time") {
-    const zone = timezone(o.getString("zone")?.trim() || settings.timezone), date = o.getString("date", true);
+    const zone = timezone(o.getString("zone")?.trim() || s.preferences(g,u).zone || settings.timezone), date = o.getString("date", true);
     const instant = zone && event_time(date, zone);
     if (instant == null || !zone) return say("Choose a valid timezone and an unambiguous local date as YYYY-MM-DD HH:mm.", "Pilih zona waktu valid dan waktu lokal yang tidak ambigu dalam format YYYY-MM-DD HH:mm.");
     return send_card(i, card(i,t("Clock", "Jam"),`${date} · ${zone}`,`${stamp(instant, "F")} · ${stamp(instant)}\n\n\`${stamp(instant,"F")}\``, "blue"),true);
   }
-  if (["timezone", "quiet_hours", "announcements", "event_create", "event_edit", "event_cancel"].includes(action) && !staff(i)) return staff_only(i);
+  if (["timezone", "quiet_hours", "announcements", "event_create", "event_edit", "event_cancel", "event_capacity"].includes(action) && !staff(i)) return staff_only(i);
+  if (action === "event_capacity") {
+    await i.deferReply(private_flags);
+    const id = o.getString("id",true).trim(), seats = o.getInteger("seats",true);
+    const event = s.event(g,id);
+    if (!event?.message || !s.event_capacity(g,i.channelId,id,seats || null)) return say("Choose an upcoming event here and enough seats for all confirmed guests.","Pilih acara mendatang di sini dengan kursi cukup untuk seluruh peserta terkonfirmasi.");
+    await refresh_event(i,id,()=>i.channel.messages.fetch(event.message));
+    return say("Capacity updated. Available seats have been offered to the waitlist in order.","Kapasitas diperbarui. Kursi tersedia diisi sesuai urutan daftar tunggu.");
+  }
   if (action === "event_edit" || action === "event_cancel") {
     await i.deferReply(private_flags);
     const id = o.getString("id", true).trim(), event = s.event(g, id);
@@ -220,6 +238,8 @@ async function execute(i, action) {
       return say("I need permission to post an event card here.", "Saya perlu izin untuk mengirim kartu acara di sini.");
     await i.deferReply(private_flags);
     s.add_event(i.id, g, i.channelId, title, desc, starts);
+    const seats = o.getInteger("seats");
+    if (seats) s.event_capacity(g,i.channelId,i.id,seats);
     let message;
     try {
       message = await i.channel.send(event_view(i, s.event(g, i.id), 0));

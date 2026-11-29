@@ -32,10 +32,16 @@ function create_community_store(db) {
   const week = 7 * 86400000;
   return {
     take_cooldown,
-    add_idea: (g,ch,message,now = Date.now()) => stmt("INSERT OR IGNORE INTO ideas(guild,channel,message,created) VALUES(?,?,?,?)").run(g,ch,message,now),
+    add_idea: (g,ch,message,now = Date.now(),category="general") => stmt("INSERT OR IGNORE INTO ideas(guild,channel,message,created,category) VALUES(?,?,?,?,?)").run(g,ch,message,now,category),
     list_ideas: (g,ch,page) => stmt("SELECT message,status,created FROM ideas WHERE guild=? AND channel=? ORDER BY created DESC,message DESC LIMIT 8 OFFSET ?").all(g,ch,(page-1)*8),
-    review_idea: (g,ch,message,next) => stmt(`UPDATE ideas SET status=? WHERE guild=? AND channel=? AND message=?
-      AND ((status='open' AND ? IN ('accepted','declined')) OR (status='accepted' AND ?='implemented'))`).run(next,g,ch,message,next,next).changes,
+    idea_page:(g,ch,status,page)=>stmt(`SELECT message,category,status,created FROM ideas WHERE guild=? AND channel=? ${status ? "AND status=?" : ""} ORDER BY created DESC,message DESC LIMIT 9 OFFSET ?`).all(g,ch,...(status?[status]:[]),(page-1)*8),
+    idea_timeline:(g,ch,msg)=>stmt("SELECT status,note,created FROM idea_decisions WHERE guild=? AND channel=? AND message=? ORDER BY created,rowid").all(g,ch,msg),
+    review_idea: (g,ch,message,next,note="",now=Date.now()) => transaction(()=>{
+      const changed=stmt(`UPDATE ideas SET status=? WHERE guild=? AND channel=? AND message=?
+      AND ((status='open' AND ? IN ('accepted','declined')) OR (status='accepted' AND ?='implemented'))`).run(next,g,ch,message,next,next).changes;
+      if(changed) stmt("INSERT INTO idea_decisions VALUES(?,?,?,?,?,?)").run(g,ch,message,next,note,now);
+      return changed;
+    }),
     increment_count: (g, k) =>
       stmt("INSERT INTO community_counts VALUES(?,?,1) ON CONFLICT(guild,kind) DO UPDATE SET total=total+1").run(g, k),
     milestones(g) {
@@ -68,7 +74,8 @@ function create_community_store(db) {
       stmt(
         "SELECT * FROM events WHERE guild=? AND starts>? AND starts<=? AND message IS NOT NULL AND reminded=0 AND cancelled=0 ORDER BY starts LIMIT 25"
       ).all(g, now, now + 1800000),
-    mark_reminded: (id, starts) => stmt("UPDATE events SET reminded=1 WHERE id=? AND starts=? AND cancelled=0").run(id, starts),
+    claim_event_reminder: (id, starts) => stmt("UPDATE events SET reminded=1 WHERE id=? AND starts=? AND cancelled=0 AND reminded=0").run(id, starts).changes,
+    release_event_reminder: (id,starts) => stmt("UPDATE events SET reminded=0 WHERE id=? AND starts=? AND cancelled=0").run(id,starts),
     edit_event: (g, ch, id, title, description, starts, now) => stmt(`UPDATE events SET title=?,description=?,
       reminded=CASE WHEN starts=? THEN reminded ELSE 0 END,starts=? WHERE guild=? AND channel=? AND id=? AND starts>? AND cancelled=0 AND message IS NOT NULL`)
       .run(title, description, starts, starts, g, ch, id, now).changes,
@@ -160,6 +167,7 @@ function create_community_store(db) {
       stmt("INSERT OR IGNORE INTO confessions VALUES(?,?,?,?,?)").run(r.id, r.guild, r.channel, r.body, r.created),
     clear_confessions: g => stmt("DELETE FROM confessions WHERE guild=?").run(g),
     prune_ephemeral(now) {
+      stmt("DELETE FROM event_waitlist WHERE EXISTS(SELECT 1 FROM events WHERE id=event_waitlist.event AND (cancelled=1 OR starts<=?))").run(now);
       stmt("DELETE FROM confessions WHERE created<=?").run(now - week);
       stmt("DELETE FROM cooldowns WHERE until_ms<=?").run(now);
     }

@@ -40,12 +40,14 @@ function choose_match(track, hits) {
     const artist = folded(hit.author?.name?.replace(/\s*-\s*topic$/i, "") ?? "");
     const title_with_artist = artists.some(name => video === `${name} ${title}` || video === `${title} ${name}`);
     if (video !== title && !title_with_artist) continue;
-    const correct_artist = artists.some(name => ` ${artist} `.includes(` ${name} `));
+    const exact_artist = artists.some(name => artist === name || artist === `${name} vevo` || artist === `${name}vevo`);
+    if (!exact_artist && /\b(?:tribute|covers?|karaoke|instrumentals?)\b/.test(artist)) continue;
+    const correct_artist = exact_artist || artists.some(name => ` ${artist} `.includes(` ${name} `));
     if (!correct_artist && !title_with_artist) continue;
     const difference = track.seconds && hit.lengthSeconds > 0 ? Math.abs(hit.lengthSeconds - track.seconds) : null;
     if (difference !== null && difference > Math.min(35, Math.max(12, track.seconds * 0.12))) continue;
     const score =
-      (correct_artist ? 6 : 3) + (video === title ? 2 : 0) + (difference === null ? 0 : 2 / (1 + difference / 5));
+      (exact_artist ? 9 : correct_artist ? 6 : 3) + (video === title ? 2 : 0) + (difference === null ? 0 : 2 / (1 + difference / 5));
     if (score > best_score) {
       best = hit;
       best_score = score;

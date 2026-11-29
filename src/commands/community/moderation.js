@@ -2,6 +2,11 @@ const { PermissionFlagsBits: P, SlashCommandBuilder } = require("discord.js");
 const { card, send_card, clean, stamp, private_flags } = require("../../services/command_tools");
 const { reply_private } = require("../../services/replies");
 const { get_translator } = require("../../services/i18n");
+const {
+  add_membership_commands,
+  review_membership,
+  membership_permissions
+} = require("../../features/membership_actions");
 
 const data = new SlashCommandBuilder()
   .setName("moderation")
@@ -42,13 +47,23 @@ for (const [name, description] of Object.entries({
   });
 }
 
+add_membership_commands(data);
+data.addSubcommand(sub =>
+  sub
+    .setName("desk")
+    .setDescription("Browse recent cases and action totals, or open a case by reference")
+    .addStringOption(o => o.setName("case").setDescription("Case reference").setMaxLength(20))
+);
+
 async function execute(i) {
   const t = get_translator(i),
     say = (en, id) => reply_private(i, t(en, id));
+  const action = i.options.getSubcommand();
+  if (action === "desk") return require("../../features/case_desk").case_desk(i);
+  if (["kick", "ban", "unban"].includes(action)) return review_membership(i, action);
   if (!i.memberPermissions?.has(P.ModerateMembers))
     return say("Moderate Members is required.", "Izin Moderasi Anggota diperlukan.");
-  const action = i.options.getSubcommand(),
-    user = i.options.getUser("member", true),
+  const user = i.options.getUser("member", true),
     store = i.client.store;
   if (action === "history") {
     const page = i.options.getInteger("page") ?? 1;
@@ -105,4 +120,4 @@ async function execute(i) {
   );
 }
 
-module.exports = { data, execute };
+module.exports = { data, execute, action_permissions: membership_permissions };

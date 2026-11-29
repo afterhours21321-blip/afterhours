@@ -30,7 +30,7 @@ module.exports = {
 
     const { guildId: guild_id, author, client } = message;
     const result = client.store.award_xp(guild_id, author.id, message.createdTimestamp);
-    if (!result?.leveled_up || settings?.level_notices === 0 || is_quiet(settings)) return;
+    if (!result?.leveled_up || settings?.level_notices === 0 || is_quiet(settings) || client.store.preferences?.(guild_id,author.id)?.level_notices===0) return;
     const t = get_translator(message);
 
     return message.reply({

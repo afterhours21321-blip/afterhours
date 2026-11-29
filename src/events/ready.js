@@ -16,7 +16,7 @@ module.exports = {
     client.scheduler = start_scheduler(client);
 
     const commands_data = [...client.commands.values()].map(command => command.data.toJSON());
-    const dev_guild_id = process.env.dev_guild_id;
+    const dev_guild_id = client.registration_guild ?? process.env.dev_guild_id?.trim();
 
     if (dev_guild_id) {
       const guild = client.guilds.cache.get(dev_guild_id);

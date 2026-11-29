@@ -70,7 +70,7 @@ function create_personal_store(db) {
       WHERE p.guild=? AND p.user=? GROUP BY p.name ORDER BY p.name`).all(g, u),
     create_playlist: (g, u, name) =>
       stmt(
-        `INSERT OR IGNORE INTO playlists SELECT ?,?,? WHERE (SELECT COUNT(*) FROM playlists WHERE guild=? AND user=?)<20`
+        `INSERT OR IGNORE INTO playlists(guild,user,name) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM playlists WHERE guild=? AND user=?)<20`
       ).run(g, u, name, g, u).changes,
     playlist_tracks: (g, u, name) =>
       stmt("SELECT url,title FROM playlist_tracks WHERE guild=? AND user=? AND name=? ORDER BY position,rowid").all(g, u, name),

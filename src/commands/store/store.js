@@ -11,6 +11,7 @@ const { reply_private } = require("../../services/replies");
 const { log_error } = require("../../services/errors");
 
 const refresh_limits = new Set();
+const { confirm_action } = require("../../services/confirmation");
 
 function product_option(option) {
   return option.setName("product_id").setDescription("Product identifier from /store catalog").setMaxLength(32).setRequired(true);
@@ -103,7 +104,11 @@ module.exports = require("../../services/command_tools").extend_command({
       if (!product?.active) return reply_private(interaction, t("Choose an active product from `/store catalog`.", "Pilih produk aktif dari `/store catalog`."));
 
       const payment_method = options.getString("payment_method") ?? "all";
-      await interaction.deferReply(private_flags);
+      return confirm_action(interaction,t("Review sandbox checkout","Tinjau pembayaran sandbox"),
+        `**${escape_markdown(product.name)}** · ${format_amount(product.amount)} · ${payment_method.toUpperCase()}\n${t("One unit. Test payment only.","Satu unit. Pembayaran uji saja.")}`,t("Create checkout","Buat pembayaran"),async click => {
+      const current = store.get_product(guild_id,product_id);
+      if (!current?.active || current.amount !== product.amount || current.name !== product.name || click.client.payments?.guild_id !== guild_id)
+        return t("This item or store configuration changed. Review the catalog again.","Produk atau pengaturan toko berubah. Tinjau katalog kembali.");
       let result;
       try {
         result = await open_checkout(client, guild_id, user.id, product, payment_method);
@@ -111,13 +116,15 @@ module.exports = require("../../services/command_tools").extend_command({
         log_error("Midtrans checkout", error);
         const hint = payment_method === "qris" ? t(" If it keeps failing, check that GoPay or ShopeePay QRIS is enabled in your Midtrans sandbox.",
           " Jika terus gagal, pastikan GoPay atau ShopeePay QRIS aktif di sandbox Midtrans.") : "";
-        return reply_private(interaction, `${t("The sandbox couldn't open a checkout. Try again in a moment.",
-          "Sandbox tidak dapat membuka halaman pembayaran. Coba lagi sebentar.")}${hint}`);
+        return `${t("The sandbox couldn't open a checkout. Try again in a moment.",
+          "Sandbox tidak dapat membuka halaman pembayaran. Coba lagi sebentar.")}${hint}`;
       }
-      if (result.sold_out) return reply_private(interaction,t("This product is out of available stock.","Stok produk ini habis."));
-      if (result.retry) return reply_private(interaction, t("Wait a few seconds before opening another checkout.", "Tunggu beberapa detik sebelum membuka halaman pembayaran lain."));
-      if (result.unconfirmed) return reply_private(interaction,t(`No checkout link is confirmed for \`${result.order.order_id}\`. The reservation is pending. Check it with /store order; Afterhours will verify it after expiry.`, `Belum ada tautan pembayaran terkonfirmasi untuk \`${result.order.order_id}\`. Reservasi masih tertunda. Periksa dengan /store order; Afterhours akan memverifikasinya setelah kedaluwarsa.`));
-      return interaction.editReply(create_order_view(interaction, result.order));
+      if (result.sold_out) return t("This product is out of available stock.","Stok produk ini habis.");
+      if (result.retry) return t("Wait a few seconds before opening another checkout.", "Tunggu beberapa detik sebelum membuka halaman pembayaran lain.");
+      if (result.unconfirmed) return t(`No checkout link is confirmed for \`${result.order.order_id}\`. Check /store order.`, `Tautan pembayaran belum terkonfirmasi untuk \`${result.order.order_id}\`. Periksa /store order.`);
+      if (result.price_changed) return t("Your earlier pending order has a different price. Open /store orders to review it.","Pesanan sebelumnya memiliki harga berbeda. Tinjau /store orders.");
+      return create_order_view(click, result.order);
+      });
     }
 
     if (action === "orders") {

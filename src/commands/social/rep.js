@@ -15,6 +15,7 @@ module.exports = {
     const recipient = interaction.options.getUser("member", true);
     if (recipient.id === interaction.user.id) return reply_private(interaction, t("You can't give reputation to yourself.", "Kamu tidak dapat memberi reputasi pada diri sendiri."));
     if (recipient.bot) return reply_private(interaction, t("Reputation is for people, not bots.", "Reputasi hanya untuk anggota, bukan bot."));
+    if (!interaction.options.getMember("member")) return reply_private(interaction,t("Choose a current server member.","Pilih anggota server saat ini."));
 
     const result = interaction.client.store.give_reputation(interaction.guildId, interaction.user.id, recipient.id);
     if (result.retry_at) {

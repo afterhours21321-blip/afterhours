@@ -152,6 +152,9 @@ test("matches title, artist and compatible duration rather than the first result
   const long = { ...good, lengthSeconds: 500 };
   assert.equal(choose_match(expected, [wrong_artist, live, cover, long, good]), good);
   assert.equal(choose_match(expected, [wrong_artist, cover, long]), null);
+  const tribute={...good,author:{name:'Beyoncé tribute covers'}};
+  assert.equal(choose_match(expected,[tribute]),null);
+  assert.equal(choose_match(expected,[{...good,author:{name:'Beyoncé fan radio'},lengthSeconds:180},good]),good);
 });
 
 test("uses YouTube Music before video search and returns regular DisTube songs for either match", async () => {

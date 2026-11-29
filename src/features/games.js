@@ -13,8 +13,10 @@ const { get_translator } = require("../services/i18n");
 const { create_poll, publish_poll } = require("../services/polls");
 const { log_error } = require("../services/errors");
 const { trivia, dilemmas } = require("./game_deck");
+const { boards, create_grid, place, grid_view } = require("./grid_arcade");
 
 const actions = {
+  ...Object.fromEntries(Object.entries(boards).map(([key,b])=>[key,[`Invite a member to ${b.name}: connect ${b.line} pieces in a row`,member("opponent","Member to challenge",{required:true})]])),
   daily: ["Crack your private daily combination and earn weekly quest XP", text("guess", "Three different digits from 1–6", { min: 3, max: 3 })],
   trivia: [
     "Race the room to the correct answer for a trivia point",
@@ -39,6 +41,7 @@ function shuffle(values) {
   return values;
 }
 function game_view(game) {
+  if (game.board) return grid_view(game);
   const { root, t, kind } = game,
     components = [],
     row = new ActionRowBuilder();
@@ -118,10 +121,10 @@ function expire(game) {
 }
 function arm(game) {
   clearTimeout(game.timer);
-  game.until = Date.now() + turn_ms;
+  game.until = Math.min(Date.now() + turn_ms,game.deadline);
   game.timer = setTimeout(() => {
     if (games.get(game.channel) === game) void expire(game).catch(e => log_error("game timeout", e));
-  }, turn_ms).unref();
+  }, Math.max(0,game.until-Date.now())).unref();
 }
 async function execute(i, action) {
   if (action === "daily") return require("./challenge").show_challenge(i, i.options.getString("guess"));
@@ -163,6 +166,7 @@ async function execute(i, action) {
     id: i.id,
     channel: i.channelId,
     tail: Promise.resolve(),
+    deadline: Date.now()+12*60000,
     until: Date.now() + turn_ms
   };
   if (action === "trivia") {
@@ -179,7 +183,8 @@ async function execute(i, action) {
       return reply_private(i, t("Challenge another human member of this server.", "Tantang anggota lain di server ini."));
     game.players = [i.user.id, opponent.id];
     game.turn = -1;
-    game.words = [pick(["moon", "record", "jazz", "lounge", "radio", "night", "cloud"])];
+    if (Object.hasOwn(boards,action)) game.board = create_grid(action);
+    else game.words = [pick(["moon", "record", "jazz", "lounge", "radio", "night", "cloud"])];
   }
   games.set(game.channel, game);
   arm(game);
@@ -224,6 +229,17 @@ async function handle_game(i) {
       game.turn = 0;
       arm(game);
     }
+  } else if (game.board) {
+    if (!i.isStringSelectMenu?.() || verb !== "move" || number !== String(game.turn) || u !== game.players[game.turn%2]) return say("Use the board on your current turn.","Gunakan papan pada giliranmu.");
+    const value = i.values[0];
+    const result = /^\d$/.test(value) && place(game.board,Number(value),game.turn%2 ? "O" : "X");
+    if (!result) return say("That move is unavailable.","Langkah itu tidak tersedia.");
+    if (result === "win") {
+      finish(game,t(`<@${u}> connected ${game.board.line} and won!`,`<@${u}> menyusun ${game.board.line} segaris dan menang!`));
+      i.client.store.score_board(i.guildId,u,game.kind);
+    }
+    else if (result === "draw") finish(game,t("Full board. It’s a draw.","Papan penuh. Hasil seri."));
+    else {game.turn++;arm(game);}
   } else {
     if (String(game.turn) !== number || u !== game.players[game.turn % 2])
       return say("That isn’t your current turn.", "Ini bukan giliranmu saat ini.");
@@ -268,4 +284,7 @@ async function handle_game(i) {
   await i.deferUpdate();
   return refresh(game);
 }
-module.exports = { actions, execute, handle_game };
+function stop_games(client) {
+  for (const game of games.values()) if (game.root.client===client) finish(game,"Closed");
+}
+module.exports = { actions, execute, handle_game, stop_games };

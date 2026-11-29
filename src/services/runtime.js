@@ -16,7 +16,9 @@ function create_runtime(client, release) {
 
   async function drain() {
     stopped = true;
-    clearInterval(client.scheduler);
+    client.groq_chat?.close?.();
+    require("../features/games").stop_games(client);
+    require("./scheduler").stop_scheduler(client);
     const http = client.webhook_server;
     const server_closed = http?.listening ? new Promise(resolve => http.close(resolve)) : Promise.resolve();
     const stops = [];

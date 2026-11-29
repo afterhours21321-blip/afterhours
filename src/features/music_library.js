@@ -15,13 +15,13 @@ const actions = {
     bool("remove", "Remove instead of saving")
   ],
   favorites: ["Browse your private collection of favorite tracks", page],
-  playlist_create: ["Create a personal playlist in this server", name_option],
+  playlist_create: ["Create a personal playlist, optionally copying a shared set in this server", name_option, text("import_code","Share code supplied by the owner",{min:24,max:24})],
   playlist_rename: ["Rename a playlist and keep its tracks", name_option, text("new_name", "New playlist name", { required: true, max: 40 })],
   playlist_move: ["Move a playlist track to another numbered position", name_option,
     integer("from", "Track number", { required: true, min: 1, max: 25 }), integer("to", "New position", { required: true, min: 1, max: 25 })],
   playlist_add: ["Add the current track or a YouTube video to your playlist", name_option, link],
   playlist_play: ["Queue the tracks in one of your playlists, in order", name_option],
-  playlists: ["List your playlists, or show tracks in a playlist", text("name", "Playlist to open", { max: 40 }), page],
+  playlists: ["List your playlists, show tracks, or manage a named playlist’s share code", text("name", "Playlist to open", { max: 40 }), page, bool("share","True allows copying by code; false revokes the code")],
   playlist_remove: [
     "Remove a track from your playlist",
     name_option,
@@ -47,6 +47,12 @@ async function execute(i, action) {
   const name = o.getString("name")?.trim();
   if (action.startsWith("playlist_") && !name) return say("Enter a playlist name.", "Masukkan nama daftar putar.");
   const desk = t("Record shelf", "Rak rekaman");
+  if (action === "playlists" && o.getBoolean("share") != null) {
+    if (!name) return say("Choose one of your playlists by name.","Pilih salah satu daftar putarmu berdasarkan nama.");
+    const share = s.share_playlist(g,u,name,o.getBoolean("share"));
+    if (!share) return say("Playlist not found.","Daftar putar tidak ditemukan.");
+    return share.share_code ? say(`Copy code: \`${share.share_code}\`. Give it to a member of this server for /music playlist_create import_code. They receive an independent copy.`, `Kode salin: \`${share.share_code}\`. Berikan kepada anggota server untuk /music playlist_create import_code. Salinannya terpisah.`) : say("Code revoked. Existing copies belong to their owners.","Kode dicabut. Salinan yang ada tetap milik pemiliknya.");
+  }
   if (action === "lyrics") {
     const song = visible_song(i);
     if (song?.source === "discord") return say("There is no indexed lyric sheet for this upload.", "Tidak ada lembar lirik terindeks untuk unggahan ini.");
@@ -100,6 +106,9 @@ async function execute(i, action) {
   if (action === "playlist_move") return s.move_track(g, u, name, o.getInteger("from", true), o.getInteger("to", true))
     ? say("Track moved. See `/music playlists` for the new order.", "Lagu dipindah. Lihat urutannya di `/music playlists`.")
     : say("Choose two track numbers from this playlist.", "Pilih dua nomor lagu dari daftar putar ini.");
+  if (action === "playlist_create" && o.getString("import_code")) return s.import_playlist(g,u,name,o.getString("import_code").trim())
+    ? say(`Copied to **${clean(name)}**.`, `Disalin ke **${clean(name)}**.`)
+    : say("Check the code, use a new playlist name and leave room on your shelf.","Periksa kode, pilih nama baru dan pastikan rak belum penuh.");
   if (action === "playlist_create")
     return s.create_playlist(g, u, name)
       ? say(

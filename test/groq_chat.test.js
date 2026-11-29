@@ -26,6 +26,16 @@ function provider_reply(content) {
   return Response.json({ choices: [{ message: { content, reasoning: "not part of the answer" } }] });
 }
 
+test("cancelling active and queued AI requests releases the queue without provider backoff or reply",async t=>{
+  const {client,message,replies,store}=create_fixture(t);store.set_settings('guild',{ai_member_seconds:0});
+  let calls=0;const chat=client.groq_chat=configure_groq_chat({groq_api_key:'test'},async (_url,{signal})=>{
+    if(++calls===1)return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));return provider_reply('Ready');
+  });
+  const first=chat.handle_message(message),next=chat.handle_message({...message,author:{id:'two'}});
+  assert.equal(chat.cancel('guild','two'),true);assert.equal(chat.cancel('other','user'),false);assert.equal(chat.cancel('guild','user'),true);await Promise.all([first,next]);
+  assert.equal(calls,1);assert.deepEqual(replies,[]);await chat.handle_message(message);assert.equal(replies[0].content,'Ready');
+});
+
 test("Groq chat stays disabled with no key and doesn't award XP in the AI room", async context => {
   const { client, message, replies, store } = create_fixture(context);
   client.groq_chat = configure_groq_chat({}, () => assert.fail("no key should mean no requests"));

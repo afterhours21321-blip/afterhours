@@ -4,6 +4,8 @@ const { reply_private } = require("../services/replies");
 const { get_translator } = require("../services/i18n");
 
 const actions = {
+  template:["Set or clear the guidance shown in new tickets of one kind (Manage Server)",text("kind","Ticket kind",{required:true,choices:["general","order","report"]}),text("intro","Member-facing guidance; omit to clear",{max:500})],
+  history:["See references and status of your own tickets in this server",integer("page","History page",{min:1,max:100000})],
   claim: ["Claim this open ticket as its support contact"],
   status: ["See this ticket’s support contact, priority and archive status"],
   priority: [
@@ -18,8 +20,17 @@ const actions = {
   ]
 };
 const snowflake_before = time => ((BigInt(time + 1) - 1420070400000n) << 22n).toString();
-function export_access(i, ticket, policy) {
-  const member = i.guild.members?.cache?.get(i.user.id) ?? i.member;
+const exports_in_progress = new WeakMap();
+function pending_export(client,channel,ticket) {
+  let pending=exports_in_progress.get(client);
+  if (!pending) exports_in_progress.set(client,pending=new Map());
+  if(pending.has(ticket.channel_id)) return pending.get(ticket.channel_id);
+  if(pending.size>=4) return null;
+  const task=transcript(channel,ticket).finally(()=>pending.delete(ticket.channel_id));
+  pending.set(ticket.channel_id,task);
+  return task;
+}
+function export_access(i, ticket, policy, member=i.guild.members?.cache?.get(i.user.id) ?? i.member) {
   const permissions = i.channel.permissionsFor ? i.channel.permissionsFor(member) : i.memberPermissions;
   if (!permissions?.has([P.ViewChannel,P.ReadMessageHistory])) return false;
   return permissions.has(P.ManageGuild) || (policy.transcript_access === "staff" && member?.roles?.cache?.has(ticket.staff_role_id));
@@ -64,6 +75,16 @@ async function execute(i, action) {
     g = i.guild.id,
     t = get_translator(i),
     o = i.options;
+  if (action === "template") {
+    if (!staff(i)) return staff_only(i);
+    s.set_ticket_intro(g,o.getString("kind",true),o.getString("intro")?.trim());
+    return reply_private(i,t("Ticket guidance saved for future tickets.","Panduan disimpan untuk tiket berikutnya."));
+  }
+  if (action === "history") {
+    const page=o.getInteger("page") ?? 1;
+    const rows=s.ticket_history(g,i.user.id,page);
+    return send_card(i,card(i,t("Support desk","Meja bantuan"),t("Your tickets","Tiketmu"),rows.map(r=>`${r.closed_at ? `\`${r.channel_id}\`` : `<#${r.channel_id}>`} · ${r.closed_at?t("Archived","Diarsipkan"):t("Open","Terbuka")} · <t:${Math.floor(r.created_at/1000)}:d>`).join("\n") || t("No tickets on this page.","Tidak ada tiket di halaman ini."),"blue").setFooter({text:`${t("Page","Halaman")} ${page}`}),true);
+  }
   if (action === "transcript_policy") {
     if (!staff(i)) return staff_only(i);
     const days = o.getInteger("days", true);
@@ -121,9 +142,14 @@ async function execute(i, action) {
     await i.deferReply(private_flags);
     let file = s.transcript(g, i.channelId, Date.now());
     const cached = Boolean(file);
-    if (!cached) file = await transcript(i.channel, ticket);
+    if (!cached) {
+      const task=pending_export(i.client,i.channel,ticket);
+      if(!task)return reply_private(i,t("Other exports are in progress. Try again shortly.","Ekspor lain sedang berlangsung. Coba lagi sebentar."));
+      file=await task;
+    }
+    const current_member=i.guild.members?.fetch ? await i.guild.members.fetch({user:i.user.id,force:true}) : i.member;
     const policy = s.get_settings(g), expires = ticket.closed_at + policy.transcript_days * 86400000;
-    if (!policy.transcript_days || expires <= Date.now() || !export_access(i,ticket,policy))
+    if (!policy.transcript_days || expires <= Date.now() || !export_access(i,ticket,policy,current_member))
         return reply_private(
           i,
           t("The export policy changed or the transcript expired.", "Kebijakan ekspor berubah atau transkrip kedaluwarsa.")

@@ -11,6 +11,7 @@ function register_music_events(distube) {
   const public_notices = new WeakMap();
 
   distube.on(music_events.INIT_QUEUE, queue => {
+    voice_hooks.get(queue)?.();
     const { audioPlayer: audio_player, connection } = queue.voice;
     const refresh_if_active = () => {
       if (!queue.stopped && queue.songs.length) void refresh_music_panel(queue);
@@ -33,6 +34,7 @@ function register_music_events(distube) {
   });
 
   distube.on(music_events.PLAY_SONG, queue => {
+    require("../services/skip_vote").reset_vote(queue);
     if (queue.previousSongs.length > 100) queue.previousSongs.splice(0, queue.previousSongs.length - 100);
     const song = queue.songs[0];
     if (song?.source === "youtube" && song.user?.id) {

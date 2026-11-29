@@ -151,6 +151,41 @@ test("server dates reject DST gaps/folds, and quiet hours span midnight in local
   assert.equal(birthday_day("02-30"), false);
 });
 
+test("arcade routes invitations and moves to the named players only and scores a completed line once",async t=>{
+  const f=fixture(t);const game=await f.run('fun','a',{sub:'tic_tac_toe',opponent:{id:'b'}});const prefix=`game:${game.id}:`;
+  await f.click(prefix+'accept','c');assert.match(f.replies.at(-1).content,/challenged/);await f.click(prefix+'accept','b');
+  const move=(user,turn,slot)=>f.click(prefix+`move:${turn}`,user,{isButton:()=>false,isStringSelectMenu:()=>true,values:[String(slot)]});
+  await move('b',0,0);assert.match(f.replies.at(-1).content,/current turn/);
+  for(const [n,slot] of [0,3,1,4,2].entries())await move(n%2?'b':'a',n,slot);
+  assert.deepEqual(f.edits.at(-1).components,[]);await move('a',4,2);assert.equal(f.store.journal('guild','a').cards.find(m=>m.metric==='boards').value,1);
+});
+
+test("claim buttons are personal, refresh does not claim, and revisiting a journal never mints twice",async t=>{
+  const f=fixture(t);for(let n=0;n<5;n++)f.store.award_xp('guild','a',n*60000);
+  await f.run('profile','a',{sub:'journal'});const view=f.replies.at(-1);assert.equal(view.flags,64);
+  const claim=view.components[1].toJSON().components[0].custom_id;
+  await f.click(claim,'b');assert.equal(f.store.journal('guild','a').balance,0);
+  await f.click(claim,'a');await f.click(claim,'a');assert.equal(f.store.journal('guild','a').balance,2);
+  await f.click('journal:a:wallet','a');assert.match(f.edits.at(-1).embeds[0].data.fields[0].value,/award:regular/);
+});
+
+test("board pages and staff case browsing recheck the reader at click time",async t=>{
+  const f=fixture(t);f.store.set_suggestions_channel('guild','room');for(let n=0;n<9;n++)f.store.add_idea('guild','room',String(n),n);
+  await f.run('community','a',{sub:'ideas'});const next=f.replies.at(-1).components[0].toJSON().components.at(-1).custom_id;
+  await f.click(next,'b');assert.match(f.replies.at(-1).content,/your own/);
+  await f.click(next,'a');assert.match(f.edits.at(-1).embeds[0].data.footer.text,/Page 2/);
+  await f.run('moderation','staff',{sub:'desk'},f.manage);const refresh=f.replies.at(-1).components[0].toJSON().components[1].custom_id;
+  await f.click(refresh,'staff');assert.match(f.replies.at(-1).content,/Moderate Members/);
+});
+
+test("settings navigation rechecks staff access and private clocks do not change the server calendar",async t=>{
+  const f=fixture(t);await f.run('settings','staff',{sub:'overview'},f.manage);const menu=f.replies.at(-1).components[0].toJSON().components[0].custom_id;
+  const click={isButton:()=>false,isStringSelectMenu:()=>true,values:['privacy']};await f.click(menu,'staff',click);assert.match(f.replies.at(-1).content,/Manage Server/);
+  await f.click(menu,'staff',{...click,memberPermissions:f.manage});assert.equal(f.edits.at(-1).embeds[0].data.title,'AI & privacy');
+  await f.run('profile','guest',{sub:'preferences',zone:'Asia/Jakarta',level_notices:false});await f.run('community','guest',{sub:'time',date:'2030-01-01 00:00'});
+  assert.match(f.replies.at(-1).embeds[0].data.description,new RegExp(String(Date.parse('2029-12-31T17:00Z')/1000)));assert.equal(f.store.get_settings('guild').timezone,'UTC');
+});
+
 test("event edits preserve attendees; cancellations invalidate old buttons and suppress reminders and awards", async ctx => {
   const f=fixture(ctx), now=Date.now();
   f.store.add_event('e','guild','room','Before','Details',now+60000);

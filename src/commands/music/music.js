@@ -7,12 +7,15 @@ module.exports = require("../../services/command_tools").extend_command({
     .setName("music")
     .setDescription("See the queue and control playback")
     .addSubcommand(command => command.setName("queue").setDescription("See what is playing and what is up next")
-      .addIntegerOption(option => option.setName("page").setDescription("Queue page number").setMinValue(1)))
+      .addIntegerOption(option => option.setName("page").setDescription("Queue page number").setMinValue(1))
+      .addBooleanOption(o => o.setName("mine").setDescription("Only show tracks you requested, with their actual positions")))
     .addSubcommand(command => command.setName("now_playing").setDescription("See details about the current track"))
-    .addSubcommand(command => command.setName("party").setDescription("See the shared session and listeners in your voice room"))
+    .addSubcommand(command => command.setName("party").setDescription("See the shared session and listeners or vote to skip in shared-control mode")
+      .addBooleanOption(o=>o.setName("vote_skip").setDescription("Cast one majority vote for the current track")))
     .addSubcommand(command => command.setName("queue_edit").setDescription("Move an upcoming track, or remove it by leaving the destination empty")
-      .addIntegerOption(o => o.setName("position").setDescription("Upcoming track number from /music queue").setMinValue(1).setRequired(true))
-      .addIntegerOption(o => o.setName("to").setDescription("New upcoming track number; omit to remove").setMinValue(1)))
+      .addIntegerOption(o => o.setName("position").setDescription("Upcoming track number from /music queue").setMinValue(1))
+      .addIntegerOption(o => o.setName("to").setDescription("New upcoming track number; omit to remove").setMinValue(1))
+      .addBooleanOption(o => o.setName("clear").setDescription("Review clearing all upcoming tracks; keep playing the current track")))
     .addSubcommand(command => command.setName("status").setDescription("See voice latency and player state, or the recent failure if the queue stopped"))
     .addSubcommand(command => command.setName("pause").setDescription("Pause playback"))
     .addSubcommand(command => command.setName("resume").setDescription("Resume playback"))
@@ -38,9 +41,12 @@ module.exports = require("../../services/command_tools").extend_command({
         ))),
 
   async execute(interaction, action) {
-    if (action === "queue_edit") return execute_music_interaction(interaction, action, {
-      position: interaction.options.getInteger("position", true), to: interaction.options.getInteger("to") });
-    if (action === "queue") return execute_music_interaction(interaction, action, interaction.options.getInteger("page"));
+    if (action==="party" && interaction.options.getBoolean("vote_skip")) return execute_music_interaction(interaction,"vote_skip");
+    if (action === "queue_edit") {
+      if (interaction.options.getBoolean("clear")) return require("../../features/clear_queue").review_clear(interaction);
+      return execute_music_interaction(interaction, action, {position:interaction.options.getInteger("position"),to:interaction.options.getInteger("to")});
+    }
+    if (action === "queue") return execute_music_interaction(interaction, action, {page:interaction.options.getInteger("page"),mine:interaction.options.getBoolean("mine")});
     if (action === "jump") return execute_music_interaction(interaction, action, interaction.options.getInteger("position", true));
     if (action === "seek") return execute_music_interaction(interaction, action, interaction.options.getInteger("seconds", true));
     if (action === "volume") return execute_music_interaction(interaction, action, interaction.options.getInteger("percent", true));

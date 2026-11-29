@@ -95,6 +95,28 @@ function create_music_fixture() {
   return { source, member, voice_channel, queue, leaves, panel_updates };
 }
 
+test("queue filter keeps true jump positions and clear confirmation protects later additions",async()=>{
+  const {source,queue}=create_music_fixture();const {review_clear}=require('../src/features/clear_queue');const {handle_confirmation}=require('../src/services/confirmation');
+  for(const name of ['Current','Other','Mine'])await play_track(source,name);
+  queue.songs[1].user={id:'elsewhere'};const filtered=await run_music_action(source,'queue',{mine:true});
+  assert.match(filtered.embeds[0].data.description,/\*\*2\.\*\* Mine/);assert.doesNotMatch(filtered.embeds[0].data.description,/Other/);
+  const edits=[];const i={...source,guildId:source.guild.id,channelId:'ch',options:{getInteger:()=>null},deferReply:async()=>{},editReply:async p=>{edits.push(p);return {id:'panel'};}};
+  const click=()=>({...i,message:{id:'panel'},customId:edits.at(-1).components[0].toJSON().components[0].custom_id,deferUpdate:async()=>{}});
+  await review_clear(i);const first=click();await play_track(source,'New');await handle_confirmation(first);assert.equal(queue.songs.length,4);
+  await review_clear(i);await handle_confirmation(click());assert.deepEqual(queue.songs.map(s=>s.name),['Current']);assert.ok(!queue.stopped);
+});
+
+test("skip ballots count current humans once, discard departed voters and respect DJ mode",async()=>{
+  const {source,voice_channel,member,queue}=create_music_fixture();await play_track(source,'First');await play_track(source,'Next');
+  const listener=id=>({user:{id,bot:false},voice:member.voice});
+  for(const id of ['b','c']){const m=listener(id);voice_channel.members.set(id,m);source.guild.members.cache.set(id,m);}
+  voice_channel.members.set('bot',{user:{id:'bot',bot:true}});
+  const vote=id=>run_music_action({...source,user:{id}},'vote_skip');
+  assert.match(await vote('listener'),/1\/2/);assert.match(await vote('listener'),/1\/2/);voice_channel.members.delete('listener');
+  assert.match(await vote('b'),/1\/2/);source.client.store={get_settings:()=>({dj_role_id:'staff'})};assert.match(await vote('c'),/DJ/);
+  source.client.store=null;assert.match(await vote('c'),/Majority/);assert.equal(queue.songs[0].name,'Next');
+});
+
 test("play normalizes YouTube video and playlist links without accepting other URLs", () => {
   assert.equal(normalize_music_query("  Bill Evans: Peace Piece  "), "Bill Evans: Peace Piece");
   assert.equal(normalize_music_query("<https://youtu.be/jfKfPfyJRdk?si=sample>"), "https://www.youtube.com/watch?v=jfKfPfyJRdk");

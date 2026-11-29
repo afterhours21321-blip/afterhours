@@ -51,7 +51,8 @@ function catalog(commands) {
         description: option.description,
         options: option.options ?? [],
         category: command.category,
-        permissions: schema.default_member_permissions
+        permissions: schema.default_member_permissions,
+        action_permission: command.action_permissions?.[option.name]
       });
     }
     visit(schema, name);
@@ -70,7 +71,11 @@ function search_commands(items, input) {
   const terms = query.split(/\s+/);
   return items
     .filter(item =>
-      terms.every(term => `${item.path} ${item.alias ?? ""} ${item.description}`.toLowerCase().includes(term))
+      terms.every(term =>
+        `${item.path} ${item.category} ${item.alias ?? ""} ${item.description} ${item.options.map(o => o.description).join(" ")}`
+          .toLowerCase()
+          .includes(term)
+      )
     )
     .sort(
       (a, b) =>
@@ -78,8 +83,11 @@ function search_commands(items, input) {
     );
 }
 
-function directory_view(client, guildId, page = 1, path) {
-  const items = catalog(client.commands);
+function directory_view(client, guildId, page = 1, path, category) {
+  const all = catalog(client.commands);
+  const categories = [...new Set(all.map(item => item.category))].filter(Boolean).sort();
+  const selected = categories.includes(category) ? category : null;
+  const items = selected ? all.filter(item => item.category === selected) : all;
   const t = get_translator({ client, guildId });
   const query = path?.trim().toLowerCase().replace(/^\//, "");
   const item = query && items.find(r => r.path === query || r.alias === query);
@@ -115,9 +123,23 @@ function directory_view(client, guildId, page = 1, path) {
         name: t("Default permissions", "Izin bawaan"),
         value: new PermissionsBitField(BigInt(item.permissions)).toArray().join(", ") || "—"
       });
+    if (item.action_permission)
+      embed.addFields({
+        name: t("Actor and bot permission", "Izin staf dan bot"),
+        value: new PermissionsBitField(item.action_permission).toArray().join(", ")
+      });
+    if (item.path.startsWith("store ") && client.payments?.guild_id !== guildId)
+      embed.addFields({
+        name: t("Availability", "Ketersediaan"),
+        value: t(
+          "The sandbox store is not configured in this server.",
+          "Toko sandbox belum dikonfigurasi di server ini."
+        )
+      });
     if (hints[item.path])
       embed.addFields({ name: t("Before you start", "Sebelum memulai"), value: t(...hints[item.path]) });
   } else {
+    if (query) embed.addFields({ name: t("Search", "Pencarian"), value: query.slice(0, 80) });
     embed
       .setTitle(t("Find a command", "Cari perintah"))
       .setDescription(
@@ -131,12 +153,24 @@ function directory_view(client, guildId, page = 1, path) {
       rows.push(
         new ActionRowBuilder().addComponents(
           new StringSelectMenuBuilder()
-            .setCustomId("directory:open")
+            .setCustomId(selected ? `directory:open:${selected}` : "directory:open")
             .setPlaceholder(t("See usage and options", "Lihat penggunaan dan opsi"))
             .addOptions(slice.map(r => ({ label: `/${r.path}`, value: r.path })))
         )
       );
   }
+  if (categories.length)
+    rows.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId("directory:category")
+          .setPlaceholder(t("Browse by category", "Jelajahi kategori"))
+          .addOptions([
+            { label: t("All categories", "Semua kategori"), value: "all", default: !selected },
+            ...categories.map(value => ({ label: value, value, default: value === selected }))
+          ])
+      )
+    );
   const nav = new ActionRowBuilder();
   const button = (id, label, disabled = false) =>
     new ButtonBuilder()
@@ -144,11 +178,17 @@ function directory_view(client, guildId, page = 1, path) {
       .setLabel(label)
       .setDisabled(disabled)
       .setStyle(ButtonStyle.Secondary);
-  if (item || query) nav.addComponents(button(`page:${item ? n : 1}`, t("All commands", "Semua perintah")));
+  const route = number => `page:${number}${selected ? `:${selected}` : ""}`;
+  if (query && !item && pages > 1)
+    nav.addComponents(
+      button(`search:${n - 1}`, t("Previous", "Sebelumnya"), n === 1),
+      button(`search:${n + 1}`, t("Next", "Berikutnya"), n === pages)
+    );
+  if (item || query) nav.addComponents(button(route(item ? n : 1), selected ?? t("All commands", "Semua perintah")));
   else
     nav.addComponents(
-      button(`page:${n - 1}`, t("Previous", "Sebelumnya"), n === 1),
-      button(`page:${n + 1}`, t("Next", "Berikutnya"), n === pages)
+      button(route(n - 1), t("Previous", "Sebelumnya"), n === 1),
+      button(route(n + 1), t("Next", "Berikutnya"), n === pages)
     );
   nav.addComponents(button("home", t("Guide home", "Beranda")));
   embed.setFooter({

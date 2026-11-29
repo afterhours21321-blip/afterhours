@@ -1,4 +1,4 @@
-# Afterhours 2.0
+# Afterhours 2.1
 
 Afterhours is a Discord community bot for sharing music, hosting temporary voice rooms, running games and organizing a server. It runs as one Node.js process with SQLite on a persistent volume. Music, chat commands, games and staff tools share the same Discord application; Groq and the Midtrans sandbox are optional.
 
@@ -10,6 +10,10 @@ Afterhours is a Discord community bot for sharing music, hosting temporary voice
 4. Run `npm start`. Open `/help`, or use `/help command:play` to see how to queue a song. The **Command directory** lists the installed actions, their options and shortcuts. `/settings server_layout` helps staff connect the server directory, announcements, music, lounges and support desk.
 
 ## What to try
+
+**Hosting an evening?** Create `/community event_create` with `seats`, then use its RSVP card. When the room fills, the next guest joins a waitlist. Start a Connect Four or tic-tac-toe challenge from `/fun`, and use `/music party` in voice. Members can open `/profile journal` to see their own milestones and redeem earned stamps for profile titles.
+
+**Running a server?** `/settings overview` is an interactive control room for community, desk and privacy settings. `/moderation desk` browses retained cases and searches by case reference. Kick, ban and unban each require a private, one-minute confirmation and a fresh permission check. `/settings spam_guard` enables the optional native Discord spam rule. `/ticket template` configures new-ticket guidance and `/ticket history` shows the opener’s own references.
 
 | Desk | In Discord |
 | --- | --- |
@@ -30,7 +34,7 @@ English and Bahasa Indonesia are available via `/settings language`. Slash comma
 
 Requests are serialized per server, with five distinct pending requests and a 250-track queue limit. Queue controls require the current voice room; `/settings dj` optionally reserves controls for a role and server managers. Members can still add music. Active voice sessions and queues end on restart. Personal playlists and favorites persist. Lyrics are historical public-domain texts or attributed licensed results; see the guide for Jamendo coverage.
 
-The Railway Dockerfile installs FFmpeg and a checksum-pinned yt-dlp. On another host use the built-in reader, or install yt-dlp and set `music_reader=yt-dlp`. Source availability varies by host. `/music status` shows recent failures. `npm run music:check -- VIDEO_ID` and `npm run music:check -- --search "song title"` exercise the reader and decoder **on the machine that will play audio**.
+The Dockerfile installs FFmpeg and a checksum-pinned yt-dlp. On a standalone host use the built-in reader, or install yt-dlp and set `music_reader=yt-dlp`. Source availability varies by host. `/music status` shows recent failures. `npm run music:check -- VIDEO_ID` and `npm run music:check -- --search "song title"` exercise the reader and decoder **on the machine that will play audio**.
 
 ## Configuration
 
@@ -51,13 +55,18 @@ Per-server configuration is stored in SQLite. Start with `/settings overview`. `
 
 ## Storage, privacy and recovery
 
-- Mount `/app/data` on Railway. The main file is `data/afterhours.sqlite`; the process also takes a local instance lock. Use **one instance per token**. A filesystem lock does not coordinate different hosts.
+- For the container, mount a persistent directory at `/app/data`. The main file is `data/afterhours.sqlite`; the process also takes a local instance lock. Use **one instance per token**. A filesystem lock does not coordinate different hosts.
 - Before upgrading an existing installation, stop the bot and back up the complete `data/` directory. Startup applies legacy schema setup and numbered migrations in a single write transaction. Version 2 backfills explicit playlist positions from the old playback order. For rollback, stop the bot and restore the pre-upgrade backup with its matching code.
 - Ticket transcripts, staff reasons, reminder notes and store delivery notes are private application data. Restrict filesystem and backup access. Staff can set transcript access and retention via `/ticket transcript_policy`; deleting a cached export does not delete a Discord channel or copies already downloaded. `/ticket follow_up` opens a new private conversation about the opener’s last closed ticket, preserving staff-only archive access. New ticket attempts have a two-minute cooldown. Lounge hosts can use `/lounge transfer` to hand the room to another listener.
 - DM reminders are opt-in, limited to ten per member and server, and checked roughly once a minute. Allow server DMs. A reminder missed by over a day expires. Successful delivery removes the note; a failed delivery clears its text. If the process stops during delivery, it does not blindly send a second DM.
 - Event reminders follow quiet hours; staff actions and member-requested DMs do not. Daily game resets use UTC independently of server timezone and do not require the process to be online at midnight.
+- The scheduler claims an event reminder before posting it. If the host stops or the connection fails after that claim, a reminder can be missed; an uncertain send is not repeated on restart. Event cards and `/events` continue to show the scheduled time.
 
 ## Development and releases
+
+2.1 applies schema revisions **7–9** at startup. They preserve existing playlist order and case IDs, add event waitlists, progression and stamp ledgers, and add board decisions, ticket templates and personal preferences. New playlist codes are off by default. Stamps are server-specific virtual rewards: they are neither money nor sandbox checkout credit. No external payment or AI credentials are needed for games, journals or titles.
+
+Before a rollout, restore the stopped backup into a separate directory, start the store against **that copy**, and run SQLite `PRAGMA quick_check`. Use a test guild to exercise commands, voice and role hierarchy before switching the production process. After upgrading, inspect `/settings health` for schema revision, scheduler activity and gateway latency. Strict startup validation rejects invalid server IDs, boolean flags, reader names and configured payment listener ports without printing their values.
 
 `index.js` wires the Discord client and services. `src/commands/` defines schemas and entry points, `src/events/` routes Discord and music events, `src/features/` implements workflows, and `src/services/` owns storage, domain logic, providers and views. `src/services/migrations.js` defines ordered schema upgrades. Tests use temporary or in-memory databases and isolate external services.
 

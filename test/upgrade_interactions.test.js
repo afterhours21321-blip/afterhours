@@ -51,6 +51,9 @@ test("help searches registered aliases, paginates every canonical path and resol
   assert.match(detail.fields.find(f => f.name === "Usage").value, /\[page\]/);
   assert.match(detail.fields.find(f => f.name === "Shortcut").value, /\/queue/);
   assert.match(directory_view(client, "g", 1, "nonexistent-feature").embeds[0].data.description, /No matching/);
+  const category=directory_view(client,"g",1,null,"music");
+  assert.ok(category.components[0].toJSON().components[0].options.every(o=>entries.find(item=>item.path===o.value)?.category==="music"));
+  assert.match(directory_view(client,"g",1,"moderation ban").embeds[0].data.fields.find(f=>f.name==="Actor and bot permission").value,/BanMembers/);
 });
 
 test("moderation enforces the invoker and bot hierarchy and only records successful Discord changes", async t => {
@@ -158,6 +161,11 @@ test("mention guard preserves other creators’ rules and keeps exemptions durin
   limit = 0;
   await mention_guard(i);
   assert.equal(writes[2].enabled, false);
+  i.options={getSubcommand:()=>"spam_guard",getBoolean:()=>true};
+  await mention_guard(i);
+  assert.equal(writes[3].triggerType,AutoModerationRuleTriggerType.Spam);
+  assert.equal(writes[3].triggerMetadata,undefined);
+  assert.deepEqual(writes[3].actions,[{type:1}]);
 });
 
 test("DM reminder ownership, cutoff, duplicate scheduler ticks and uncertain delivery", async t => {

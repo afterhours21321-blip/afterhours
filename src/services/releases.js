@@ -12,6 +12,11 @@ const { soundcheck_mp3, check_discord_file } = require("./music_probe");
 const { diagnostic } = require("./playback_health");
 
 const notes = {
+  "2.1.0": [
+    ["At the station", "Di stasiun", "Share playlist copies by code, browse your own queued tracks, vote on the next track, or review clearing the queue without stopping playback.", "Bagikan salinan daftar putar dengan kode, telusuri antreanmu, pilih untuk melewati lagu, atau tinjau pengosongan antrean tanpa menghentikan musik."],
+    ["Around the table", "Di meja permainan", "Invite a friend to Connect Four or tic-tac-toe. Open /profile journal for milestones, community puzzle goals, stamps and profile titles. Events now support capacity and ordered waitlists.", "Tantang teman di Connect Four atau tic-tac-toe. Buka /profile journal untuk pencapaian, misi komunitas, stempel dan gelar. Acara mendukung kapasitas serta daftar tunggu berurutan."],
+    ["For staff", "Untuk staf", "Use the case desk for recent moderation history, review membership actions before confirming, configure native spam protection, and set guidance for private tickets. AI requests can now be cancelled.", "Gunakan meja moderasi untuk riwayat kasus, tinjau tindakan keanggotaan, atur perlindungan spam dan panduan tiket privat. Permintaan AI kini dapat dibatalkan."]
+  ],
   "2.0.0": [
     ["Player & record shelf", "Pemutar & rak rekaman", "Browse queue pages, move tracks, rename playlists or open /music party. Staff can choose a DJ role. Personal track history is opt-in.", "Jelajahi halaman antrean, pindahkan lagu, ubah nama daftar putar atau buka /music party. Staf dapat memilih peran DJ. Riwayat lagu bersifat opsional."],
     ["Around the server", "Di server", "Search /help, crack /fun daily for daily and weekly XP, set private reminders, review suggestions and edit or cancel events.", "Cari lewat /help, pecahkan /fun daily untuk XP harian dan mingguan, atur pengingat privat, tinjau saran, serta ubah atau batalkan acara."],
@@ -146,8 +151,8 @@ async function announce_release(guild, now = Date.now(), { preview = false } = {
     .setDescription(
       preview
         ? t(
-            "Update ready locally · Not deployed to Railway yet.",
-            "Pembaruan siap secara lokal · Belum diterapkan di Railway."
+            "Update ready locally · Not deployed yet.",
+            "Pembaruan siap secara lokal · Belum diterapkan di host bot."
           )
         : t(
             "Release notes · These changes take effect when the bot host runs this version.",

@@ -11,6 +11,10 @@ const { create_challenge_store } = require("./daily_challenge");
 const { create_history_store } = require("./listening_history");
 const { create_reminder_store } = require("./reminders");
 const { create_moderation_store } = require("./moderation_store");
+const { create_event_registration } = require("./event_registration");
+const { create_playlist_exchange } = require("./playlist_exchange");
+const { create_journal } = require("./journal");
+const {create_preferences} = require("./member_preferences");
 const { queries } = require("./sql");
 
 const reputation_cooldown_ms = 24 * 60 * 60 * 1000;
@@ -64,14 +68,16 @@ function initialize_store(database) {
     ) STRICT;
   `);
 
-  const award_xp_query = database.prepare(`
-    INSERT INTO member_stats (guild_id, user_id, xp, last_xp_at) VALUES (?, ?, ?, ?)
+  const {stmt} = queries(database);
+  const award_xp_sql = `WITH rate AS (SELECT COALESCE((SELECT xp_points FROM guild_settings WHERE guild_id=:g),${xp_per_message}) points,
+    COALESCE((SELECT xp_minutes FROM guild_settings WHERE guild_id=:g),1)*${xp_cooldown_ms} cooldown)
+    INSERT INTO member_stats (guild_id, user_id, xp, last_xp_at) SELECT :g,:u,points,:at FROM rate
+    WHERE COALESCE((SELECT chat_xp FROM guild_settings WHERE guild_id=:g),1)=1
     ON CONFLICT (guild_id, user_id) DO UPDATE SET
       xp = xp + excluded.xp,
       last_xp_at = excluded.last_xp_at
-    WHERE last_xp_at IS NULL OR last_xp_at <= ?
-    RETURNING xp
-  `);
+    WHERE last_xp_at IS NULL OR last_xp_at <= :at-(SELECT cooldown FROM rate)
+    RETURNING xp,(SELECT points FROM rate) points`;
   const member_stats_query = database.prepare(`
     SELECT xp, reputation FROM member_stats WHERE guild_id = ? AND user_id = ?
   `);
@@ -126,11 +132,11 @@ function initialize_store(database) {
   `);
 
   function award_xp(guild_id, user_id, now = Date.now()) {
-    const row = award_xp_query.get(guild_id, user_id, xp_per_message, now, now - xp_cooldown_ms);
+    const row = stmt(award_xp_sql).get({g:guild_id,u:user_id,at:now});
     if (!row) return null;
 
     const { level } = get_level_progress(row.xp);
-    return { xp: row.xp, level, leveled_up: level > get_level_progress(row.xp - xp_per_message).level };
+    return { xp: row.xp, level, leveled_up: level > get_level_progress(row.xp - row.points).level };
   }
 
   function get_member_stats(guild_id, user_id) {
@@ -201,8 +207,14 @@ function initialize_store(database) {
     database.close();
   }
 
+  const {contribution,...journal} = create_journal(database);
   const stores = {
-    ...create_challenge_store(database),
+    ...create_preferences(database),
+    ...journal,
+    schema_version:()=>database.prepare("PRAGMA user_version").get().user_version,
+    ...create_event_registration(database),
+    ...create_playlist_exchange(database),
+    ...create_challenge_store(database,contribution),
     ...create_history_store(database),
     ...create_reminder_store(database),
     ...create_moderation_store(database),

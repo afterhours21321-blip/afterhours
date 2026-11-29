@@ -3,6 +3,7 @@ const { reply_private } = require("../services/replies");
 const { get_translator } = require("../services/i18n");
 
 const actions = {
+  ai_cancel:["Cancel your waiting or in-flight AI reply in this server"],
   ai_privacy: ["Control whether the AI room can send your messages to Groq", bool("allow", "False blocks forwarding and deletes saved preferences")],
   memory: [
     "Control the preferences shared with AI for your replies in this server",
@@ -20,9 +21,11 @@ function execute(i, action) {
     s = i.client.store,
     g = i.guildId,
     u = i.user.id;
+  if (action === "ai_cancel") return reply_private(i,i.client.groq_chat?.cancel(g,u) ? t("Reply cancelled. Text already sent to the provider cannot be recalled.","Balasan dibatalkan. Teks yang sudah dikirim ke penyedia tidak dapat ditarik.") : t("No pending AI request.","Tidak ada permintaan AI tertunda."));
   if (action === "ai_privacy") {
     const allow = i.options.getBoolean("allow");
     if (allow != null) s.set_ai_blocked(g, u, !allow);
+    if (allow === false) i.client.groq_chat?.cancel(g,u);
     return reply_private(i, s.ai_blocked(g,u) ? t("Your messages are blocked from AI chat in this server.", "Pesanmu tidak dikirim ke AI di server ini.")
       : t("Messages you send in the configured AI room can go to Groq. Set allow:false to opt out.", "Pesanmu di kanal AI yang dikonfigurasi dapat dikirim ke Groq. Pilih allow:false untuk menolak."));
   }

@@ -1,10 +1,8 @@
 const { MessageFlags: message_flags } = require("discord.js");
 const { get_translator } = require("../services/i18n");
 const { log_error } = require("../services/errors");
-const { read_text } = require("../services/provider_body");
+const { create_groq_provider } = require("../services/groq_provider");
 
-const groq_endpoint = "https://api.groq.com/openai/v1/chat/completions";
-const default_model = "openai/gpt-oss-20b";
 const prompt_limit = 1200;
 const reply_limit = 1800;
 const request_window_ms = 60_000;
@@ -34,7 +32,7 @@ function sanitize_prompt(content) {
 
 function may_forward(message) {
   const store = message.client.store;
-  return is_groq_chat_channel(message) && !store.get_ticket?.(message.channelId) && !store.ai_blocked?.(message.guildId,message.author.id);
+  return is_groq_chat_channel(message) && !store.get_ticket?.(message.channelId) && !(message.channel?.parentId && store.get_ticket?.(message.channel.parentId)) && !store.ai_blocked?.(message.guildId,message.author.id);
 }
 
 function build_system_message(default_language) {
@@ -57,13 +55,6 @@ function format_reply(content) {
   return clipped ? `${clipped}…` : "";
 }
 
-function retry_delay_ms(header, time) {
-  if (!header?.trim()) return request_window_ms;
-  const seconds = Number(header);
-  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - time;
-  return Number.isFinite(delay) && delay >= 0 ? Math.max(delay, 1000) : request_window_ms;
-}
-
 function expire_entries(entries, time, lifetime_ms) {
   for (const [key, timestamp] of entries) {
     if (time - timestamp >= lifetime_ms) entries.delete(key);
@@ -71,14 +62,15 @@ function expire_entries(entries, time, lifetime_ms) {
 }
 
 function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
-  const key = env.groq_api_key?.trim();
-  if (!key) return null;
-  const model = env.groq_model?.trim() || default_model;
+  const provider = create_groq_provider(env,fetch_request,now);
+  if (!provider) return null;
   const member_attempts = new Map();
   const guild_attempts = new Map();
   const room_notices = new Map();
   const active_members = new Set();
   const waiting = [];
+  const controllers = new Map();
+  let closed = false;
   let request_times = [];
   let processing = false;
   let blocked_until = 0;
@@ -103,39 +95,18 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
     request_times = request_times.filter(request_time => time - request_time < request_window_ms);
   }
 
-  async function generate_reply(content, default_language, prefs) {
+  async function generate_reply(content, default_language, prefs, signal) {
     const preference_note = [prefs?.genre && `Favorite music genre: ${prefs.genre}.`, prefs?.style && `Preferred style: ${prefs.style}.`].filter(Boolean).join(" ");
-    const response = await fetch_request(groq_endpoint, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        messages: [
+    const result = await provider([
           { role: "system", content: build_system_message(default_language) + (preference_note ? `\nMember-selected preferences: ${preference_note} The current request takes precedence.` : "") },
           { role: "user", content: sanitize_prompt(content) }
-        ],
-        max_completion_tokens: 600,
-        ...(model.startsWith("openai/gpt-oss-") && { reasoning_effort: "low" })
-      }),
-      redirect: "error",
-      signal: AbortSignal.timeout(12_000)
-    });
-
-    if (!response.ok) {
-      const error = new Error(`Groq returned HTTP ${response.status}`);
-      error.status = response.status;
-      if (response.status === 429) error.retry_delay_ms = retry_delay_ms(response.headers.get("retry-after"), now());
-      throw error;
-    }
-
-    const payload = JSON.parse(await read_text(response, 128000));
-    const result = payload?.choices?.[0]?.message?.content;
+        ],signal);
     const reply = typeof result === "string" ? format_reply(result) : "";
     if (!reply) throw new Error("Groq returned no usable message text");
     return reply;
   }
 
-  async function answer_queued_message({ message, content, queued_at }) {
+  async function answer_queued_message({ message, content, queued_at, controller }) {
     if (!may_forward(message)) return;
     const t = get_translator(message);
     const time = now();
@@ -153,8 +124,9 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
     void message.channel?.sendTyping?.().catch(() => {});
     let reply;
     try {
-      reply = await generate_reply(content, t("English", "Bahasa Indonesia"), message.client.store.memory?.(message.guildId,message.author.id));
+      reply = await generate_reply(content, t("English", "Bahasa Indonesia"), message.client.store.memory?.(message.guildId,message.author.id),controller.signal);
     } catch (error) {
+      if (controller.signal.aborted) return;
       rate_limited = error.status === 429;
       const delay = rate_limited ? error.retry_delay_ms ?? request_window_ms
         : [401, 403].includes(error.status) ? 5 * request_window_ms : 10_000;
@@ -163,7 +135,7 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
       return send_notice(message, paused_reply(t), now());
     }
 
-    if (may_forward(message)) return send_reply(message, reply);
+    if (!controller.signal.aborted && may_forward(message)) return send_reply(message, reply);
   }
 
   async function drain_queue() {
@@ -178,6 +150,7 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
           next.reject(error);
         } finally {
           active_members.delete(next.member_key);
+          controllers.delete(next.member_key);
         }
       }
     } finally {
@@ -186,7 +159,7 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
   }
 
   async function handle_message(message) {
-    if (message.author.bot || message.system || message.webhookId || message.attachments?.size || !may_forward(message)) return;
+    if (closed || message.author.bot || message.system || message.webhookId || message.attachments?.size || !may_forward(message)) return;
     const content = message.content.trim();
     const settings = message.client.store.get_settings?.(message.guildId);
     if (!content || /^[!/]/.test(content) || content.startsWith(settings?.prefix ?? "S!")) return;
@@ -226,12 +199,29 @@ function configure_groq_chat(env, fetch_request = fetch, now = Date.now) {
     active_members.add(member_key);
     guild_attempts.set(message.guildId,time);
     return new Promise((resolve, reject) => {
-      waiting.push({ message, content, queued_at: time, member_key, resolve, reject });
+      const controller = new AbortController();
+      controllers.set(member_key,controller);
+      waiting.push({ message, content, queued_at: time, member_key, controller, resolve, reject });
       void drain_queue();
     });
   }
 
-  return { handle_message };
+  function cancel_key(key) {
+    const controller=controllers.get(key);
+    if (!controller) return false;
+    controller.abort();
+    const index=waiting.findIndex(job=>job.member_key===key);
+    if (index>=0) {
+      waiting.splice(index,1)[0].resolve();
+      active_members.delete(key);
+      controllers.delete(key);
+    }
+    return true;
+  }
+  return { handle_message, cancel:(g,u)=>cancel_key(`${g}:${u}`), close() {
+    closed=true;
+    for (const key of controllers.keys()) cancel_key(key);
+  } };
 }
 
 module.exports = { configure_groq_chat, is_groq_chat_channel };

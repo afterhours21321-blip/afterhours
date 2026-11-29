@@ -82,20 +82,24 @@ function create_now_playing_embed(queue, client = queue.textChannel?.client) {
   return embed;
 }
 
-function create_queue_embed(queue, requested_page, client = queue.textChannel?.client) {
+function upcoming_tracks(queue,user) {
+  return queue.songs.slice(1).map((song,n)=>({song,position:n+1})).filter(entry=>!user || entry.song.user?.id === user);
+}
+
+function create_queue_embed(queue, requested_page, client = queue.textChannel?.client, user) {
   const t = get_panel_translator(queue, client);
-  const count = queue.songs.length - 1;
+  const entries = upcoming_tracks(queue,user), count = entries.length;
   const pages = Math.max(1, Math.ceil(count / page_size));
   const page = Math.max(1, Math.min(pages, requested_page ?? 1));
-  const start = (page - 1) * page_size + 1;
-  const seconds = queue.songs.slice(1).reduce((total, song) => total + (Number.isFinite(song.duration) && !song.isLive ? song.duration : 0), 0);
-  const upcoming = queue.songs.slice(start, start + page_size).map((song, index) => {
-    return `**${start + index}.** ${format_track(song, t)} · ${song.formattedDuration ?? t("Unknown", "Tidak diketahui")}`;
+  const start = (page - 1) * page_size;
+  const seconds = entries.reduce((total, {song}) => total + (Number.isFinite(song.duration) && !song.isLive ? song.duration : 0), 0);
+  const upcoming = entries.slice(start, start + page_size).map(({song, position}) => {
+    return `**${position}.** ${format_track(song, t)} · ${song.formattedDuration ?? t("Unknown", "Tidak diketahui")}${song.user?.id ? ` · <@${song.user.id}>` : ""}`;
   });
 
   const status = queue.paused ? t("Paused", "Dijeda") : t("Now playing", "Sedang diputar");
   return create_themed_embed(client, t("Music", "Musik"), "blue")
-    .setTitle(t("Up next", "Berikutnya"))
+    .setTitle(user ? t("Your upcoming tracks","Lagu berikutnya darimu") : t("Up next", "Berikutnya"))
     .setDescription(`**${status}:** ${format_track(queue.songs[0], t)}\n\n${upcoming.join("\n") || t("Nothing queued", "Tidak ada antrean")}`)
     .setFooter({ text: t(`Page ${page} of ${pages} · ${count} upcoming · ${formatDuration(seconds)} known duration`,
       `Halaman ${page} dari ${pages} · ${count} lagu berikutnya · ${formatDuration(seconds)} durasi diketahui`) });
@@ -106,12 +110,12 @@ function queue_token(queue) {
   return tokens.get(queue);
 }
 
-function queue_navigation(queue, requested, t) {
-  const pages = Math.max(1, Math.ceil((queue.songs.length - 1) / page_size));
+function queue_navigation(queue, requested, t,user) {
+  const pages = Math.max(1, Math.ceil(upcoming_tracks(queue,user).length / page_size));
   if (pages === 1) return [];
   const n = Math.min(pages, Math.max(1, requested ?? 1));
   const button = (page, label) => new button_builder().setStyle(button_style.Secondary).setLabel(label)
-    .setCustomId(`musicpage:${queue_token(queue)}:${page}`).setDisabled(page < 1 || page > pages);
+    .setCustomId(`musicpage:${queue_token(queue)}:${page}${user ? ":mine" : ""}`).setDisabled(page < 1 || page > pages);
   return [new action_row_builder().addComponents(button(n - 1,t("Previous page","Halaman sebelumnya")),button(n + 1,t("Next page","Halaman berikutnya")))];
 }
 

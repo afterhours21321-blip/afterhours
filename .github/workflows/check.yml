@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [22, 24]
+        node: [22.22.2, 24.15.0, 26]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

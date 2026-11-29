@@ -195,7 +195,12 @@ function create_lounge_view(interaction, room, channel) {
   if (people.length) embed.addFields({name:t("In the room","Di dalam kanal"),value:people.map(m=>`<@${m.id}>`).join("  ·  ") + (listeners>8?`  +${listeners-8}`:"")});
   const link = new button_builder().setStyle(button_style.Link).setLabel(t("Open voice room", "Buka kanal suara"))
     .setURL(`https://discord.com/channels/${room.guild_id}/${room.channel_id}`);
-  return { embeds: [embed], components: [new action_row_builder().addComponents(link)] };
+  const row = new action_row_builder().addComponents(link);
+  const control=(id,label)=>new button_builder().setStyle(button_style.Secondary).setLabel(label).setCustomId(`room:${interaction.user.id}:${channel.id}:${id}`);
+  row.addComponents(control("refresh",t("Refresh","Perbarui")));
+  if (room.owner_id===interaction.user.id || channel.permissionsFor(interaction.member)?.has(permissions.ManageChannels)) row.addComponents(room.lock_state ? control("unlock",t("Unlock","Buka akses")) : control("lock",t("Lock","Kunci")));
+  else if (!channel.members.has(room.owner_id)) row.addComponents(control("claim",t("Claim room","Ambil alih")));
+  return { embeds: [embed], components: [row] };
 }
 
 module.exports = { can_use_hub, hub_problem, enter_lounge_hub, recover_lounges, schedule_lounge_cleanup, schedule_existing_lounges, cleanup_empty_lounge, create_lounge_view, last_failures };
