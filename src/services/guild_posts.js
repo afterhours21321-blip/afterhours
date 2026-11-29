@@ -2,7 +2,7 @@ const { createHash } = require("node:crypto");
 const { PermissionFlagsBits: P } = require("discord.js");
 
 const writing = new Map();
-async function publish(guild, channel, kind, payload, matches, once) {
+async function publish(guild, channel, kind, payload, matches, once, edit_existing) {
   const store = guild.client.store,
     previous = store.get_post(guild.id, kind);
   if (once && previous) return previous;
@@ -24,18 +24,18 @@ async function publish(guild, channel, kind, payload, matches, once) {
   if (!message) {
     const nonce = createHash("sha256").update(`${guild.id}:${channel.id}:${kind}`).digest("hex").slice(0, 24);
     message = await channel.send({ ...payload, allowedMentions: { parse: [] }, nonce, enforceNonce: true });
-  } else if (!once && !message.webhookId) {
+  } else if ((!once || edit_existing?.(message)) && !message.webhookId) {
     await message.edit({ ...payload, allowedMentions: { parse: [] } });
   }
   store.save_post(guild.id, kind, channel.id, message.id);
   return { channel: channel.id, message: message.id };
 }
-function guild_post(guild, channel, kind, payload, matches, once = false) {
+function guild_post(guild, channel, kind, payload, matches, once = false, edit_existing) {
   const key = `${guild.id}:${kind}`;
   if (!writing.has(key))
     writing.set(
       key,
-      publish(guild, channel, kind, payload, matches, once).finally(() => writing.delete(key))
+      publish(guild, channel, kind, payload, matches, once, edit_existing).finally(() => writing.delete(key))
     );
   return writing.get(key);
 }

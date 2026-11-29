@@ -1,11 +1,12 @@
 {
   "name": "afterhours",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "description": "a chill discord hangout",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "server:setup": "node scripts/setup_server.js",
+    "announce:update": "node scripts/setup_server.js --announce-only",
     "music:check": "node scripts/check_music.js",
     "test": "node --test"
   },
@@ -20,7 +21,8 @@
     "discord.js": "^14.28.1",
     "distube": "^5.2.3",
     "dotenv": "^16.0.0",
-    "opusscript": "^0.0.8"
+    "opusscript": "^0.0.8",
+    "spotify-url-info": "^3.3.3"
   },
   "optionalDependencies": {
     "@discordjs/opus": "^0.11.0"

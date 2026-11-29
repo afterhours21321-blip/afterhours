@@ -22,7 +22,7 @@ In the [Discord Developer Portal](https://discord.com/developers/applications), 
 
 | Feature | Commands |
 | --- | --- |
-| Music | `/play` accepts a song search or YouTube video or playlist link. `/skip` advances to the next track. `/music queue` can show a specific page; `/music jump` selects an upcoming track number, `/music seek` selects a time in the current track, and `/music status` shows playback diagnostics. `S!play` and `S!skip` still work. |
+| Music | `/play` accepts a song search, a YouTube video or playlist, a Spotify track, album or playlist, or an MP3 attachment. `/skip` advances to the next track. `/music queue` can show a specific page; `/music jump` selects an upcoming track number, `/music seek` selects a time in the current track, and `/music status` shows playback diagnostics. `S!play` and `S!skip` still work. |
 | Levels | `/rank`, `/leaderboard xp` and `/leaderboard rep`. Ordinary chat earns 20 XP up to once a minute per member per server. Staff can hide the rep board with `/settings rep_leaderboard`. |
 | Profiles | `/profile view`, `/profile badges`, `/profile customization`, `/avatar`, `/compliment`, and `/rep`. Choose an accent and short public bio. Each member can give one reputation point every 24 hours per server. |
 | Polls | `/poll question:Movie night? choices:Friday \| Saturday \| Sunday`. Set `hours` or `allow_multiple` if needed. Members who start polls need **Send Polls**. |
@@ -90,6 +90,12 @@ Use `/store stock_set` to cap a product’s total units; omit `units` for unlimi
 
 ## Music playback
 
+### Spotify links
+
+Join voice and paste a full `open.spotify.com` track, album, or playlist URL into `S!play` or `/play query:…`. No Spotify account, API key, or developer credentials are used. Afterhours reads public Spotify metadata, searches YouTube Music by song title and artist, and falls back to ordinary YouTube search when it can't find a suitable Music match. It plays the matched recording through the existing YouTube reader, not audio from Spotify.
+
+Albums and playlists check the first 30 entries exposed by Spotify, with up to three searches in flight across the bot. Results keep their Spotify order. The reply counts unmatched tracks and duplicates skipped, including matches already in the current queue. Private items and short share links aren't supported; copy the full public link. Spotify's public embed may show only part of a collection. Playback still depends on what YouTube makes available to the bot host, including Railway.
+
 **Playing full songs from Discord:** Attach an MP3 you have permission to share (up to 16 MiB) to `S!play` or use `/play file:…`. Staff with **Manage Messages** can attach an MP3 to `S!save Mimpi Yang Sempurna` in the music text channel. After that, `S!play mimpi yang sempurna` in that channel uses the uploaded recording before searching YouTube. `S!unsave Mimpi Yang Sempurna` removes the title. Use the server’s configured prefix if it differs from `S!`. The shelf stores the original message and attachment IDs, not audio or signed links. Keep the original message and grant the bot Read Message History. Members need access to that channel and its history to replay a saved title.
 
 When YouTube declines the host’s request, the command offers the official **Watch Together** Discord activity and a video/search link. Launch the activity in voice and add the video to its shared player. Afterhours does not queue a different recording or a preview as the requested song. The 1.1.3 release can attach a short original MP3 soundcheck and report whether Railway fetched and decoded that Discord attachment.
@@ -119,5 +125,7 @@ Outside Railway, `music_reader=auto` keeps the streaming reader first and can re
 Run only one copy of Afterhours for the bot token. New starts refuse to open a second copy from the same folder. The guard cannot stop an older running copy or detect a copy elsewhere, so stop any old copies before restarting. If `UND_ERR_CONNECT_TIMEOUT` keeps appearing, use `Test-NetConnection discord.com -Port 443` on the bot host and check its network, VPN, proxy, or firewall.
 
 Community records, personal collections, consent settings and orders are stored in `data/afterhours.sqlite`. Existing installations are upgraded on startup. Back up the `data/` directory with the bot stopped if you move it to another host. Discord manages native poll votes; Afterhours stores event RSVPs and trivia scores.
+
+`npm run announce:update` posts this build's notes to the configured Discord announcements channel as **not yet deployed**, without committing, pushing, or changing the server layout. When the same build is deployed, Afterhours updates the preview in place if it finds the original announcement.
 
 Run `npm test` to check command registration, storage, and playback controls without logging into Discord.

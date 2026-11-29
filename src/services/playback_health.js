@@ -4,7 +4,54 @@ const { create_themed_embed } = require("./theme");
 const failures = new Map(),
   pending = new WeakMap(),
   source_errors = new WeakMap();
+const spotify_kinds = new Map([
+  ["SPOTIFY_INVALID", "spotify_invalid"],
+  ["SPOTIFY_UNAVAILABLE", "spotify_unavailable"],
+  ["SPOTIFY_EMPTY", "spotify_empty"],
+  ["SPOTIFY_RESOLVE_FAILED", "spotify_metadata"],
+  ["SPOTIFY_NO_MATCH", "spotify_match"],
+  ["SPOTIFY_SEARCH_BLOCKED", "spotify_search_blocked"],
+  ["SPOTIFY_MATCH_FAILED", "spotify_search_failed"],
+  ["SPOTIFY_RATE_LIMIT", "spotify_rate"],
+  ["SPOTIFY_MATCH_RATE_LIMIT", "spotify_search_rate"]
+]);
 const advice = {
+  spotify_invalid: [
+    "Use a full open.spotify.com link to a track, album, or playlist. Short share links and artist or podcast links aren’t supported.",
+    "Gunakan tautan lengkap open.spotify.com untuk lagu, album, atau playlist. Tautan pendek, artis, dan podcast tidak didukung."
+  ],
+  spotify_unavailable: [
+    "That Spotify item is private, unavailable, or does not expose public track details.",
+    "Item Spotify itu privat, tidak tersedia, atau tidak menampilkan detail lagu publik."
+  ],
+  spotify_empty: [
+    "This Spotify album or playlist has no tracks to import.",
+    "Album atau playlist Spotify ini tidak memiliki lagu untuk diimpor."
+  ],
+  spotify_metadata: [
+    "I couldn’t read the public metadata for that Spotify link. Check that it opens without signing in, then try again.",
+    "Saya tidak dapat membaca metadata publik dari tautan Spotify itu. Pastikan tautan dapat dibuka tanpa masuk akun, lalu coba lagi."
+  ],
+  spotify_match: [
+    "I couldn’t find a YouTube Music or YouTube result with the same title and artist for the Spotify tracks.",
+    "Saya tidak menemukan hasil YouTube Music atau YouTube dengan judul dan artis yang sama untuk lagu Spotify itu."
+  ],
+  spotify_search_failed: [
+    "I couldn’t finish matching the Spotify tracks on YouTube Music or YouTube. Try again later.",
+    "Saya tidak dapat menyelesaikan pencocokan lagu Spotify di YouTube Music atau YouTube. Coba lagi nanti."
+  ],
+  spotify_rate: [
+    "Spotify is rate-limiting link lookups. Try again in a moment.",
+    "Spotify membatasi pencarian tautan. Coba lagi sebentar."
+  ],
+  spotify_search_blocked: [
+    "YouTube refused music searches from the bot host. Spotify metadata loaded, but no recording could be queued from this request.",
+    "YouTube menolak pencarian musik dari host bot. Metadata Spotify terbaca, tetapi tidak ada rekaman yang bisa ditambahkan dari permintaan ini."
+  ],
+  spotify_search_rate: [
+    "YouTube is rate-limiting Spotify track matches. Try again in a moment.",
+    "YouTube membatasi pencocokan lagu Spotify. Coba lagi sebentar."
+  ],
   upload_invalid: ["Attach one valid MP3, up to 16 MiB.", "Lampirkan satu berkas MP3 yang valid, hingga 16 MiB."],
   upload_gone: [
     "The original Discord file is no longer accessible. Attach it again or update this channel’s saved title.",
@@ -69,6 +116,7 @@ const advice = {
 };
 function classify(error) {
   const code = String(get_error_code(error) ?? "");
+  if (spotify_kinds.has(code)) return spotify_kinds.get(code);
   if (code === "UPLOAD_INVALID") return "upload_invalid";
   if (code === "UPLOAD_GONE") return "upload_gone";
   if (["BOT_CHECK", "SOURCE_FORBIDDEN", "RATE_LIMITED", "AUTH_FAILED", "403", "429"].includes(code)) return "provider";
@@ -93,6 +141,7 @@ function classify(error) {
 }
 function diagnostic(error) {
   const kind = classify(error);
+  if (kind.startsWith("spotify_")) return { kind, code: get_error_code(error) };
   if (kind !== "extractor")
     return {
       kind,

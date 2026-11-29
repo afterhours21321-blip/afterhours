@@ -7,8 +7,10 @@ const { announce_release, release_version } = require("../src/services/releases"
 const { log_error } = require("../src/services/errors");
 
 async function main() {
-  const id = process.argv[2] || process.env.dev_guild_id?.trim();
-  if (!/^\d{17,20}$/.test(id ?? "")) throw new Error("Use npm run server:setup -- GUILD_ID or set dev_guild_id");
+  const args = process.argv.slice(2);
+  const preview = args[0] === "--announce-only";
+  const id = args[preview ? 1 : 0] || process.env.dev_guild_id?.trim();
+  if (!/^\d{17,20}$/.test(id ?? "")) throw new Error(`Use npm run ${preview ? "announce:update" : "server:setup"} -- GUILD_ID or set dev_guild_id`);
   if (!process.env.discord_token) throw new Error("Set discord_token on the bot host");
   const client = new Client({ intents: [], allowedMentions: { parse: [] } });
   client.rest.setToken(process.env.discord_token);
@@ -17,6 +19,14 @@ async function main() {
     const guild = await client.guilds.fetch(id);
     await Promise.all([guild.channels.fetch(), guild.roles.fetch(), guild.members.fetchMe()]);
     client.store = create_store(join(__dirname, "..", "data", "afterhours.sqlite"));
+    if (preview) {
+      const result = await announce_release(guild, Date.now(), { preview: true });
+      console.log(`Release ${release_version}: ${result}`);
+      const post = client.store.get_post(id, `${result === "announced" ? "preview" : "release"}:${release_version}`);
+      if (post) console.log(`Announcement: https://discord.com/channels/${id}/${post.channel}/${post.message}`);
+      else process.exitCode = 1;
+      return;
+    }
     const { directory, ticket_post, created, notices } = await setup_layout(guild);
     console.log(`Directory: https://discord.com/channels/${id}/${directory.channel}/${directory.message}`);
     if (ticket_post)

@@ -16,6 +16,8 @@ const health = require("./playback_health");
 const { voice_occupants } = require("./guild_resources");
 const { valid_upload, key_for } = require("./discord_audio");
 const { watch_together } = require("./watch_together");
+const { spotify_reference, spotify_error } = require("./spotify_metadata");
+const { spotify_queue_batch, spotify_batch_limit } = require("./spotify_resolver");
 
 const pending_plays = new Map();
 const max_pending_plays = 5;
@@ -40,6 +42,8 @@ const music_errors = new Map([
 function normalize_music_query(query) {
   const cleaned = query.trim().replace(/^<([^<>]+)>$/, "$1");
   if (!cleaned || cleaned.length > 500) return null;
+  const spotify = spotify_reference(cleaned);
+  if (spotify) return spotify.url ?? null;
 
   let input = cleaned;
   if (/^(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be)\//i.test(input)) input = `https://${input}`;
@@ -101,7 +105,22 @@ function explain_music_error(error, t, fallback) {
   return fallback;
 }
 
-async function load_track(source, track_query, station, playlist, expected_voice, signal, upload) {
+function spotify_reply(batch, added, t) {
+  const missed = batch.skipped + batch.songs.length - added.length;
+  const line = !added.length ? t("No new Spotify matches to queue.", "Tidak ada hasil Spotify baru untuk ditambahkan.")
+    : added.length === 1 ? t(`🎵 Added ${format_track(added[0], t)} from Spotify.`, `🎵 ${format_track(added[0], t)} dari Spotify ditambahkan.`)
+      : t(`🎵 Added **${added.length}** tracks from Spotify.`, `🎵 **${added.length}** lagu dari Spotify ditambahkan.`);
+  const details = [];
+  if (added.length && batch.sources.size) details.push(`${t("Matched on", "Dicocokkan di")} ${[...batch.sources].join(" / ")}.`);
+  if (missed) details.push(t(`${missed} unmatched or unavailable.`, `${missed} tidak cocok atau tidak tersedia.`));
+  if (batch.duplicates) details.push(t(`${batch.duplicates} duplicates skipped.`, `${batch.duplicates} duplikat dilewati.`));
+  if (batch.omitted) details.push(t(`Checked the first ${spotify_batch_limit} entries; ${batch.omitted} more were not checked.`, `Memeriksa ${spotify_batch_limit} entri pertama; ${batch.omitted} entri tidak diperiksa.`));
+  if (batch.interrupted === "SPOTIFY_MATCH_RATE_LIMIT") details.push(t("YouTube rate-limited the remaining searches.", "YouTube membatasi pencarian yang tersisa."));
+  else if (batch.interrupted) details.push(t("The search ended early; these are the matches found so far.", "Pencarian berakhir lebih awal; ini hasil yang sudah ditemukan."));
+  return details.length ? `${line}\n${details.join(" ")}` : line;
+}
+
+async function load_track(source, track_query, station, playlist, expected_voice, signal, upload, spotify) {
   const { client, guild, channel } = source;
   const t = get_translator(source);
   const distube = client.distube;
@@ -125,20 +144,35 @@ async function load_track(source, track_query, station, playlist, expected_voice
 
   const metadata = { station };
   const request = {};
-  const failed_reply = (failure, id) => failure.kind === "provider" ? watch_together(t,track_query,id) : t(...health.advice[failure.kind]);
+  let batch;
+  const failed_reply = (failure, id) => failure.kind === "provider" ? watch_together(t, batch?.songs[0]?.name ?? track_query, id) : t(...health.advice[failure.kind]);
   health.pending.set(metadata, request);
   try {
     const reader = distube.plugins?.find(plugin => plugin.searchPlayable);
     const channel_id = source.channelId ?? channel?.id;
     const saved = !upload && !playlist && !station && channel_id && !track_query.startsWith("https://") && client.store?.channel_audio?.(guild_id,channel_id,key_for(track_query));
-    const input = upload || saved ? distube.plugins.find(p=>p.upload_song).upload_song(source,saved?.title ?? track_query,upload,saved,{member,metadata})
-      : playlist ? await distube.createCustomPlaylist(playlist.urls, { member, metadata, name:playlist.name, parallel:false })
-      : !reader ? track_query : track_query.startsWith("https://www.youtube.com/") ? await reader.resolve(track_query, {member, metadata}, signal)
-        : await reader.searchPlayable(track_query, {member, metadata}, signal);
+    const options = { member, metadata };
+    let input;
+    if (spotify) {
+      if (!distube.resolveSpotify) throw spotify_error("SPOTIFY_RESOLVE_FAILED", "Spotify resolver unavailable");
+      batch = await distube.resolveSpotify(spotify, options, signal);
+    } else if (upload || saved) {
+      input = distube.plugins.find(p => p.upload_song).upload_song(source, saved?.title ?? track_query, upload, saved, options);
+    } else if (playlist) {
+      input = await distube.createCustomPlaylist(playlist.urls, { ...options, name: playlist.name, parallel: false });
+    } else if (!reader) input = track_query;
+    else if (track_query.startsWith("https://www.youtube.com/")) input = await reader.resolve(track_query, options, signal);
+    else input = await reader.searchPlayable(track_query, options, signal);
     if (signal.aborted) return cancelled;
-    if ((playlist || reader) && member.voice.channelId !== voice_channel.id) return t("You left the voice channel while the music loaded.","Kamu meninggalkan kanal suara saat musik dimuat.");
-    const active_voice = get_queue_voice_id(guild, distube.getQueue(guild_id));
+    if ((playlist || reader || spotify) && member.voice.channelId !== voice_channel.id) return t("You left the voice channel while the music loaded.","Kamu meninggalkan kanal suara saat musik dimuat.");
+    const active_queue = distube.getQueue(guild_id);
+    const active_voice = get_queue_voice_id(guild, active_queue);
     if (active_voice && active_voice !== voice_channel.id) return t("Join my voice channel to add a track.", "Masuk ke kanal suara saya untuk menambahkan lagu.");
+    if (batch) {
+      batch = spotify_queue_batch(spotify, batch, active_queue?.songs, options);
+      input = batch.input;
+      if (!input) return spotify_reply(batch, [], t);
+    }
     await distube.play(voice_channel, input, {
       textChannel: channel?.isSendable() ? channel : undefined,
       member,
@@ -157,6 +191,7 @@ async function load_track(source, track_query, station, playlist, expected_voice
     if (!added.length && request.failure) return failed_reply(request.failure,request.video_id);
     if (!added.length) return t("I couldn't confirm that track was queued. Check `/music queue` or try another track.",
       "Saya tidak dapat memastikan lagu itu masuk antrean. Periksa `/music queue` atau coba lagu lain.");
+    if (batch) return spotify_reply(batch, added, t);
     const track = format_track(added[0], t);
     if (station) return `📻 Night Shift Radio: **${station}** · ${track}`;
     return added.length === 1 ? t(`🎵 Added ${track}.`, `🎵 ${track} ditambahkan.`)
@@ -164,6 +199,7 @@ async function load_track(source, track_query, station, playlist, expected_voice
   } catch (error) {
     if (signal.aborted) return cancelled;
     const failure = request.failure ?? health.remember(guild_id, error);
+    if (failure.kind.startsWith("spotify_")) return t(...health.advice[failure.kind]);
     return explain_music_error(error, t, failed_reply(failure,error.video_id ?? request.video_id));
   } finally {
     health.pending.delete(metadata);
@@ -172,13 +208,15 @@ async function load_track(source, track_query, station, playlist, expected_voice
 
 async function play_track(source, query, station, playlist, upload) {
   const {guild, client} = source, t = get_translator(source);
+  const spotify = !upload && !playlist ? spotify_reference(query) : null;
+  if (spotify?.invalid) return t(...health.advice.spotify_invalid);
   const member = get_member(source), voice = member?.voice?.channel;
   if (!voice || voice.type !== channel_type.GuildVoice) return t("Join a voice channel (not a Stage channel) to play music.", "Masuk ke kanal suara (bukan Stage) untuk memutar musik.");
   const current = get_queue_voice_id(guild, client.distube.getQueue(guild.id));
   if (current && current !== voice.id) return t("Join my voice channel to add a track.", "Masuk ke kanal suara saya untuk menambahkan lagu.");
   if (upload && !valid_upload(upload)) return t(...health.advice.upload_invalid);
-  const track_query = upload ? (String(query || "").trim() || upload.name.replace(/\.mp3$/i,"") || "MP3").slice(0,120) : normalize_music_query(query);
-  if (!track_query) return t("Enter a song title, a YouTube link, or attach an MP3.", "Masukkan judul lagu, tautan YouTube, atau lampirkan MP3.");
+  const track_query = upload ? (String(query || "").trim() || upload.name.replace(/\.mp3$/i,"") || "MP3").slice(0,120) : spotify?.url ?? normalize_music_query(query);
+  if (!track_query) return t("Enter a song title, a YouTube or Spotify link, or attach an MP3.", "Masukkan judul lagu, tautan YouTube atau Spotify, atau lampirkan MP3.");
 
   const key = JSON.stringify([voice.id, source.channelId ?? source.channel?.id, (source.user ?? source.author).id, station, upload?.id, playlist?.urls ??
     (track_query.startsWith("https://") ? track_query : track_query.toLowerCase().replace(/\s+/g," "))]);
@@ -190,7 +228,7 @@ async function play_track(source, query, station, playlist, upload) {
   if (state.jobs.has(key)) return state.jobs.get(key).promise;
   if (state.jobs.size >= max_pending_plays) return t("Five different requests are already waiting for this server.", "Sudah ada lima permintaan berbeda yang menunggu di server ini.");
   const controller = new AbortController();
-  const job = state.tail.then(() => load_track(source, track_query, station, playlist, voice.id, controller.signal,upload)).finally(() => {
+  const job = state.tail.then(() => load_track(source, track_query, station, playlist, voice.id, controller.signal, upload, spotify)).finally(() => {
     state.jobs.delete(key);
     if (!state.jobs.size) {
       pending_plays.delete(guild.id);

@@ -12,6 +12,14 @@ const { soundcheck_mp3, check_discord_file } = require("./music_probe");
 const { diagnostic } = require("./playback_health");
 
 const notes = {
+  "1.2.0": [
+    [
+      "Spotify links",
+      "Tautan Spotify",
+      "Paste a public Spotify track, album, or playlist link into S!play or /play. Afterhours matches the title and artist on YouTube Music first and adds the matches to the same queue. No Spotify developer credentials are needed; YouTube playback still depends on the bot host.",
+      "Tempel tautan lagu, album, atau playlist Spotify publik ke S!play atau /play. Afterhours mencari judul dan artis di YouTube Music terlebih dahulu, lalu menambah hasil ke antrean yang sama. Kredensial pengembang Spotify tidak diperlukan; pemutaran YouTube tetap bergantung pada host bot."
+    ]
+  ],
   "1.1.3": [
     [
       "Play an MP3 in voice",
@@ -78,7 +86,9 @@ function runtime_build() {
 const build = process.env.afterhours_release_id?.trim();
 const release_version = `${version}+${build && /^[\w.-]{1,64}$/.test(build) ? build : runtime_build()}`;
 const key = `release:${release_version}`;
+const preview_key = `preview:${release_version}`;
 const marker = `Afterhours release · ${release_version}`;
+const preview_marker = `Afterhours preview · ${release_version}`;
 const probe_by_client = new WeakMap();
 
 function start_release_probe(client, run) {
@@ -117,9 +127,10 @@ function update_channel(guild, cfg) {
     ? configured
     : unique_channel(guild, types, announcement_names);
 }
-async function announce_release(guild, now = Date.now()) {
+async function announce_release(guild, now = Date.now(), { preview = false } = {}) {
   const store = guild.client.store;
   if (store.get_post(guild.id, key)) return "delivered";
+  if (preview && store.get_post(guild.id, preview_key)) return "announced";
   const cfg = store.get_settings(guild.id),
     channel = update_channel(guild, cfg);
   if (!channel || !channel.isSendable()) return "unconfigured";
@@ -128,12 +139,17 @@ async function announce_release(guild, now = Date.now()) {
   const embed = create_themed_embed(guild.client, t("Release notes", "Catatan rilis"), "mint")
     .setTitle(`Afterhours ${version}`)
     .setDescription(
-      t(
-        "Release notes · These changes take effect when the bot host runs this version.",
-        "Catatan rilis · Perubahan ini berlaku saat host bot menjalankan versi ini."
-      )
+      preview
+        ? t(
+            "Update ready locally · Not deployed to Railway yet.",
+            "Pembaruan siap secara lokal · Belum diterapkan di Railway."
+          )
+        : t(
+            "Release notes · These changes take effect when the bot host runs this version.",
+            "Catatan rilis · Perubahan ini berlaku saat host bot menjalankan versi ini."
+          )
     )
-    .setFooter({ text: marker });
+    .setFooter({ text: preview ? preview_marker : marker });
   const maintenance = [
     [
       "Maintenance update",
@@ -147,19 +163,23 @@ async function announce_release(guild, now = Date.now()) {
     embed.addFields({ name: t(en, id), value: t(body, translation) });
   }
   const check_upload =
+    !preview &&
     version === "1.1.3" &&
     process.env.RAILWAY_DEPLOYMENT_ID &&
     guild.client.distube &&
     channel.permissionsFor(guild.members.me)?.has(P.AttachFiles);
   const sample = check_upload ? await soundcheck_mp3().catch(() => null) : null;
+  const is_preview = m => m.embeds.some(e => e.footer?.text === preview_marker);
   const post = await guild_post(
     guild,
     channel,
-    key,
+    preview ? preview_key : key,
     { embeds: [embed], ...(sample && { files: [{ attachment: sample, name: "afterhours-soundcheck.mp3" }] }) },
-    m => m.embeds.some(e => e.footer?.text === marker),
-    true
+    m => is_preview(m) || m.embeds.some(e => e.footer?.text === marker),
+    true,
+    preview ? undefined : is_preview
   );
+  if (preview) return "announced";
   store.save_post(guild.id, `version:${version}`, post.channel, post.message);
   if (sample) {
     const message = await channel.messages.fetch(post.message);

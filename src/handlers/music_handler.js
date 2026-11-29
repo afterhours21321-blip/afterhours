@@ -6,6 +6,7 @@ const { diagnostic, source_errors } = require("../services/playback_health");
 const { backup_recording, search_recordings } = require("../services/youtube_backup");
 const { setTimeout: wait } = require("node:timers/promises");
 const { DiscordAudio } = require("../services/discord_audio");
+const { create_spotify_resolver } = require("../services/spotify_resolver");
 
 const search_limit = 4;
 const candidate_failures = new Set([
@@ -282,6 +283,7 @@ function create_music_handler(client) {
       }
     }
   });
+  player.resolveSpotify = create_spotify_resolver(plugin);
   return player;
 }
 

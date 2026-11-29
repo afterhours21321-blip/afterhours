@@ -16,8 +16,8 @@ function create_topics(t) {
     },
     music: {
       label: t("Music", "Musik"), emoji: "🎧", tone: "blue", title: t("Take the aux", "Pilih musiknya"),
-      description: t("Join voice and use `/play` with a title, YouTube link, or your MP3 attachment. Staff can save uploaded songs by title in the music channel with the server prefix and `save`.",
-        "Masuk ke kanal suara lalu gunakan `/play` dengan judul, tautan YouTube, atau lampiran MP3. Staf dapat menyimpan lagu per judul di kanal musik dengan awalan server dan `save`."),
+      description: t("Join voice and use `/play` with a title, YouTube or Spotify link, or an MP3 attachment. Spotify imports public tracks, albums and playlists via YouTube Music.",
+        "Masuk ke kanal suara lalu gunakan `/play` dengan judul, tautan YouTube atau Spotify, atau lampiran MP3. Spotify mengimpor lagu, album, dan playlist publik lewat YouTube Music."),
       fields: [
         { name: t("Find your place", "Atur antrean"), value: t("`/music queue` shows upcoming tracks. `/music jump` picks a queue position, and `/music seek` moves within the current track.",
           "`/music queue` menampilkan antrean. `/music jump` memilih urutan lagu, dan `/music seek` mengubah posisi pemutaran.") },

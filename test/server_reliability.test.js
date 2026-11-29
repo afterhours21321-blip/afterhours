@@ -57,7 +57,9 @@ function fixture(ctx) {
           components: (payload.components ?? []).map(r => ({
             components: r.toJSON().components.map(b => ({ customId: b.custom_id }))
           })),
-          edit: async () => {}
+          async edit(next) {
+            this.embeds = next.embeds?.map(e => e.toJSON()) ?? this.embeds;
+          }
         };
         posts.push({ ch, m, payload });
         history.set(m.id, m);
@@ -210,4 +212,20 @@ test("the Railway release receipt uses one real check result and never reports a
   assert.equal(first.pending, false);
   assert.equal(first.failure, "BOT_CHECK");
   assert.equal(first.result, undefined);
+});
+
+test("a local announcement is promoted in-place when the same build goes live on another host", async ctx => {
+  const f = fixture(ctx);
+  f.make("news", "📣・announcements", C.GuildText);
+  const now = Date.parse("2031-05-01T12:00:00Z");
+  assert.equal(await announce_release(f.guild, now, { preview: true }), "announced");
+  assert.equal(await announce_release(f.guild, now, { preview: true }), "announced");
+  assert.match(f.posts[0].m.embeds[0].description, /Not deployed to Railway yet/);
+  const deployed_store = create_store(":memory:");
+  ctx.after(() => deployed_store.close());
+  f.client.store = deployed_store;
+  assert.equal(await announce_release(f.guild, now), "delivered");
+  assert.equal(f.posts.length, 1);
+  assert.match(f.posts[0].m.embeds[0].footer.text, /Afterhours release/);
+  assert.doesNotMatch(f.posts[0].m.embeds[0].description, /Not deployed/);
 });
