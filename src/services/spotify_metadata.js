@@ -1,4 +1,5 @@
 const { parseData } = require("spotify-url-info");
+const { read_text } = require("./provider_body");
 
 const origin = "https://open.spotify.com";
 const public_hosts = new Set(["open.spotify.com", "play.spotify.com"]);
@@ -64,22 +65,6 @@ function retry_after(value, now) {
   return Number.isSafeInteger(parsed) && parsed > now ? parsed : now + 30_000;
 }
 
-async function read_embed(response) {
-  const limit = 1_000_000;
-  if (!response.body || Number(response.headers.get("content-length")) > limit) {
-    await response.body?.cancel();
-    throw new Error("Invalid Spotify embed body");
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.byteLength;
-    if (size > limit) throw new Error("Spotify embed exceeds the metadata limit");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, size).toString("utf8");
-}
-
 function create_spotify_metadata({ request = fetch, now = Date.now } = {}) {
   let blocked_until = 0;
   return async function read_metadata(ref, signal) {
@@ -108,7 +93,7 @@ function create_spotify_metadata({ request = fetch, now = Date.now } = {}) {
           throw spotify_error("SPOTIFY_UNAVAILABLE", "Spotify link is private or unavailable");
         throw new Error("Spotify embed request failed");
       }
-      const html = await read_embed(response);
+      const html = await read_text(response, 1_000_000);
       try {
         entity = parseData(html);
       } catch {

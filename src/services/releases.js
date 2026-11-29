@@ -12,6 +12,11 @@ const { soundcheck_mp3, check_discord_file } = require("./music_probe");
 const { diagnostic } = require("./playback_health");
 
 const notes = {
+  "2.0.0": [
+    ["Player & record shelf", "Pemutar & rak rekaman", "Browse queue pages, move tracks, rename playlists or open /music party. Staff can choose a DJ role. Personal track history is opt-in.", "Jelajahi halaman antrean, pindahkan lagu, ubah nama daftar putar atau buka /music party. Staf dapat memilih peran DJ. Riwayat lagu bersifat opsional."],
+    ["Around the server", "Di server", "Search /help, crack /fun daily for daily and weekly XP, set private reminders, review suggestions and edit or cancel events.", "Cari lewat /help, pecahkan /fun daily untuk XP harian dan mingguan, atur pengingat privat, tinjau saran, serta ubah atau batalkan acara."],
+    ["Staff & privacy", "Staf & privasi", "New warning history, timeouts, native mention guard and session diagnostics. AI forwarding has a personal off switch. Ticket access, stock checks, voice cleanup and upgrades have been tightened.", "Riwayat teguran, timeout, AutoMod sebutan dan diagnostik sesi tersedia. Penerusan AI dapat dinonaktifkan per anggota. Pemeriksaan akses tiket, stok, pembersihan kanal suara dan migrasi ditingkatkan."]
+  ],
   "1.2.0": [
     [
       "Spotify links",

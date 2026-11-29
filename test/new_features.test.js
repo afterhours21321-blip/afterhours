@@ -160,6 +160,9 @@ test("lounge rooms are created from the hub and only tracked empty rooms are rem
   assert.equal(await cleanup_empty_lounge(guild, hub.id), false);
   assert.equal(await cleanup_empty_lounge(guild, room.id), false);
   room.members.clear();
+  room.members.set("other-bot", {user:{bot:true}});
+  assert.equal(await cleanup_empty_lounge(guild, room.id),false);
+  room.members.clear();
   assert.equal(await cleanup_empty_lounge(guild, room.id), true);
   assert.equal(deleted, true);
   assert.equal(store.get_lounge(room.id), undefined);

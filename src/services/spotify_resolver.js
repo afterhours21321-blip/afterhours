@@ -232,4 +232,5 @@ function spotify_queue_batch(ref, batch, queued, options) {
   return { ...batch, songs, duplicates, sources, input };
 }
 
-module.exports = { spotify_batch_limit, choose_match, create_spotify_resolver, spotify_queue_batch };
+const match_source = song => match_info.get(song)?.source;
+module.exports = { spotify_batch_limit, choose_match, create_spotify_resolver, spotify_queue_batch, match_source };

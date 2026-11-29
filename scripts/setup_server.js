@@ -2,23 +2,25 @@ require("dotenv").config();
 const { join } = require("node:path");
 const { Client, ClientUser, Routes } = require("discord.js");
 const { create_store } = require("../src/services/store");
+const { create_preview_store } = require("../src/services/release_store");
 const { setup_layout } = require("../src/services/server_layout");
 const { announce_release, release_version } = require("../src/services/releases");
-const { log_error } = require("../src/services/errors");
+const { log_error, ConfigurationError } = require("../src/services/errors");
 
 async function main() {
   const args = process.argv.slice(2);
   const preview = args[0] === "--announce-only";
   const id = args[preview ? 1 : 0] || process.env.dev_guild_id?.trim();
-  if (!/^\d{17,20}$/.test(id ?? "")) throw new Error(`Use npm run ${preview ? "announce:update" : "server:setup"} -- GUILD_ID or set dev_guild_id`);
-  if (!process.env.discord_token) throw new Error("Set discord_token on the bot host");
+  if (!/^\d{17,20}$/.test(id ?? "")) throw new ConfigurationError(`Use npm run ${preview ? "announce:update" : "server:setup"} -- GUILD_ID or set dev_guild_id`);
+  if (!process.env.discord_token) throw new ConfigurationError("Set discord_token on the bot host");
   const client = new Client({ intents: [], allowedMentions: { parse: [] } });
   client.rest.setToken(process.env.discord_token);
   try {
     client.user = new ClientUser(client, await client.rest.get(Routes.user("@me")));
     const guild = await client.guilds.fetch(id);
     await Promise.all([guild.channels.fetch(), guild.roles.fetch(), guild.members.fetchMe()]);
-    client.store = create_store(join(__dirname, "..", "data", "afterhours.sqlite"));
+    const open_store = preview ? create_preview_store : create_store;
+    client.store = open_store(join(__dirname, "..", "data", "afterhours.sqlite"));
     if (preview) {
       const result = await announce_release(guild, Date.now(), { preview: true });
       console.log(`Release ${release_version}: ${result}`);

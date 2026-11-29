@@ -13,7 +13,7 @@ module.exports = {
 
     void client.application.fetch().catch(error => log_error("could not load the Afterhours app icon", error));
     schedule_existing_lounges(client);
-    start_scheduler(client);
+    client.scheduler = start_scheduler(client);
 
     const commands_data = [...client.commands.values()].map(command => command.data.toJSON());
     const dev_guild_id = process.env.dev_guild_id;

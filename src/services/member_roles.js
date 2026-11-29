@@ -27,7 +27,10 @@ function get_role_error(guild, role, actor) {
     return t("Choose a role below your highest role.", "Pilih peran yang berada di bawah peran tertinggimu.");
   }
   if (!role.editable) return t("Give Afterhours Manage Roles and move its highest role above the role you want to assign.",
-    "Beri Afterhours izin Kelola Peran dan pindahkan peran tertingginya ke atas peran yang ingin diberikan.");
+     "Beri Afterhours izin Kelola Peran dan pindahkan peran tertingginya ke atas peran yang ingin diberikan.");
+  const store = guild.client?.store, settings = store?.get_settings?.(guild.id);
+  if (role.id === settings?.ticket_staff_role_id || role.id === settings?.dj_role_id || store?.is_ticket_staff_role?.(guild.id, role.id))
+    return t("This role controls an Afterhours desk and cannot be self-assigned.", "Peran ini mengelola layanan Afterhours dan tidak dapat dipilih sendiri.");
   if (has_elevated_permissions(role.permissions) || guild.channels.cache.some(channel => {
     return has_elevated_permissions(channel.permissionOverwrites?.cache.get(role.id)?.allow);
   })) {

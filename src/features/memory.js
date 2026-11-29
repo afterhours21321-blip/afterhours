@@ -1,8 +1,9 @@
-const { text, card, send_card } = require("../services/command_tools");
+const { text, bool, card, send_card } = require("../services/command_tools");
 const { reply_private } = require("../services/replies");
 const { get_translator } = require("../services/i18n");
 
 const actions = {
+  ai_privacy: ["Control whether the AI room can send your messages to Groq", bool("allow", "False blocks forwarding and deletes saved preferences")],
   memory: [
     "Control the preferences shared with AI for your replies in this server",
     text("action", "View, opt in, save or delete preferences, or opt out", {
@@ -14,11 +15,18 @@ const actions = {
     text("style", "Preferred conversation style", { choices: ["casual", "formal", "brief", "detailed", "playful"] })
   ]
 };
-function execute(i) {
+function execute(i, action) {
   const t = get_translator(i),
     s = i.client.store,
     g = i.guildId,
     u = i.user.id;
+  if (action === "ai_privacy") {
+    const allow = i.options.getBoolean("allow");
+    if (allow != null) s.set_ai_blocked(g, u, !allow);
+    return reply_private(i, s.ai_blocked(g,u) ? t("Your messages are blocked from AI chat in this server.", "Pesanmu tidak dikirim ke AI di server ini.")
+      : t("Messages you send in the configured AI room can go to Groq. Set allow:false to opt out.", "Pesanmu di kanal AI yang dikonfigurasi dapat dikirim ke Groq. Pilih allow:false untuk menolak."));
+  }
+  if (s.ai_blocked(g,u)) return reply_private(i, t("AI forwarding and memory are off. See `/afterhours ai_privacy`.", "Penerusan AI dan memori nonaktif. Lihat `/afterhours ai_privacy`."));
   const mode = i.options.getString("action") || "view";
   const old = s.memory(g, u);
   if (mode === "enable") s.enable_memory(g, u);

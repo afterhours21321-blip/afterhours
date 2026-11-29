@@ -26,11 +26,11 @@ module.exports = {
     }
 
     if (is_groq_chat_channel(message)) return message.client.groq_chat?.handle_message(message);
-    if (!message.content.trim()) return;
+    if (settings?.chat_xp === 0 || !message.content.trim()) return;
 
     const { guildId: guild_id, author, client } = message;
-    const result = client.store.award_xp(guild_id, author.id);
-    if (!result?.leveled_up || is_quiet(settings)) return;
+    const result = client.store.award_xp(guild_id, author.id, message.createdTimestamp);
+    if (!result?.leveled_up || settings?.level_notices === 0 || is_quiet(settings)) return;
     const t = get_translator(message);
 
     return message.reply({

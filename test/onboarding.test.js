@@ -136,6 +136,14 @@ test("staff can configure and clear a join role without changing the welcome set
   assert.equal(store.get_onboarding(guild.id).welcome_channel_id, channel.id);
 });
 
+test("support roles protecting existing archives remain unavailable for onboarding even after settings change", context => {
+  const {guild,store,role} = create_fixture(context);
+  store.add_ticket('archived',guild.id,'member',role.id);
+  store.close_ticket('archived',guild.id);
+  store.set_settings(guild.id,{ticket_staff_role_id:null});
+  assert.match(get_role_error(guild,role),/cannot be self-assigned/);
+});
+
 test("self-serve menus add and remove opted-in roles but reject stale or privileged selections", async context => {
   const { guild, store, role, changes, interaction, replies } = create_fixture(context);
   store.set_self_roles(guild.id, [role.id]);

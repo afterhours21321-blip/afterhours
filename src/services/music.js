@@ -5,6 +5,8 @@ const {
   format_track,
   create_now_playing_embed,
   create_queue_embed,
+  queue_navigation,
+  queue_token,
   create_status_embed,
   is_current_panel,
   refresh_music_panel,
@@ -16,11 +18,12 @@ const health = require("./playback_health");
 const { voice_occupants } = require("./guild_resources");
 const { valid_upload, key_for } = require("./discord_audio");
 const { watch_together } = require("./watch_together");
+const { can_control, edit_upcoming, party_view } = require("./music_session");
 const { spotify_reference, spotify_error } = require("./spotify_metadata");
 const { spotify_queue_batch, spotify_batch_limit } = require("./spotify_resolver");
 
-const pending_plays = new Map();
-const max_pending_plays = 5;
+const requests = require("./music_requests");
+const queue_limit = 250;
 const stopping_queues = new WeakMap();
 const youtube_hosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"]);
 const music_errors = new Map([
@@ -79,7 +82,7 @@ function get_queue_voice_id(guild, queue) {
 }
 
 function leave_if_idle(distube, guild_id) {
-  if (pending_plays.has(guild_id) || distube.getQueue(guild_id)) return;
+  if (requests.has_requests(distube, guild_id) || distube.getQueue(guild_id)) return;
 
   try {
     distube.voices.leave(guild_id);
@@ -173,12 +176,17 @@ async function load_track(source, track_query, station, playlist, expected_voice
       input = batch.input;
       if (!input) return spotify_reply(batch, [], t);
     }
+    if ((active_queue?.songs.length ?? 0) + (input?.songs?.length ?? 1) > queue_limit) return t(`This request would exceed the ${queue_limit}-track session limit. Try a smaller selection.`, `Permintaan ini melebihi batas ${queue_limit} lagu per sesi. Pilih lebih sedikit lagu.`);
     await distube.play(voice_channel, input, {
       textChannel: channel?.isSendable() ? channel : undefined,
       member,
       metadata
     });
-    if (signal.aborted) return cancelled;
+    if (signal.aborted) {
+      const late = distube.getQueue(guild_id);
+      if (late?.songs.length && late.songs.every(song => song.metadata === metadata)) await stop_music_queue(late);
+      return cancelled;
+    }
 
     const queue = distube.getQueue(guild_id);
     if (!queue?.songs.length) return failed_reply(request.failure ?? health.remember(guild_id, {}),request.video_id);
@@ -220,32 +228,9 @@ async function play_track(source, query, station, playlist, upload) {
 
   const key = JSON.stringify([voice.id, source.channelId ?? source.channel?.id, (source.user ?? source.author).id, station, upload?.id, playlist?.urls ??
     (track_query.startsWith("https://") ? track_query : track_query.toLowerCase().replace(/\s+/g," "))]);
-  let state = pending_plays.get(guild.id);
-  if (!state) {
-    state = { tail:Promise.resolve(), jobs:new Map() };
-    pending_plays.set(guild.id, state);
-  }
-  if (state.jobs.has(key)) return state.jobs.get(key).promise;
-  if (state.jobs.size >= max_pending_plays) return t("Five different requests are already waiting for this server.", "Sudah ada lima permintaan berbeda yang menunggu di server ini.");
-  const controller = new AbortController();
-  const job = state.tail.then(() => load_track(source, track_query, station, playlist, voice.id, controller.signal, upload, spotify)).finally(() => {
-    state.jobs.delete(key);
-    if (!state.jobs.size) {
-      pending_plays.delete(guild.id);
-      leave_if_idle(client.distube, guild.id);
-    }
-  });
-  state.jobs.set(key, {promise:job, voice:voice.id, controller});
-  state.tail = job.catch(() => {});
-  return job;
-}
-
-function cancel_requests(guild_id, voice_id) {
-  let count = 0;
-  for (const item of pending_plays.get(guild_id)?.jobs.values() ?? []) {
-    if (item.voice === voice_id && !item.controller.signal.aborted) {item.controller.abort();count++;}
-  }
-  return count;
+  return requests.enqueue(client.distube, guild.id, voice.id, key,
+    signal => load_track(source, track_query, station, playlist, voice.id, signal, upload, spotify),
+    () => leave_if_idle(client.distube, guild.id)) ?? t("Five different requests are already waiting for this server.", "Sudah ada lima permintaan berbeda yang menunggu di server ini.");
 }
 
 async function play_interaction(interaction, query, station, upload) {
@@ -261,7 +246,12 @@ async function run_music_action(source, action, value, panel_id) {
     return t("That panel belongs to a finished session. Use `/music now_playing` to see the current track.",
       "Sesi untuk panel itu sudah selesai. Gunakan `/music now_playing` untuk melihat lagu saat ini.");
   }
-  if (action === "stop" && !queue?.songs.length && cancel_requests(guild.id, get_member(source)?.voice?.channelId)) {
+  if (action === "queue_page") {
+    if (!queue || queue_token(queue) !== value.token) return t("That session has ended. Open `/music queue` again.", "Sesi itu sudah berakhir. Buka `/music queue` lagi.");
+    action = "queue";
+    value = value.page;
+  }
+  if (action === "stop" && !queue?.songs.length && can_control(source, get_member(source)) && requests.cancel(client.distube,guild.id,voice => voice === get_member(source)?.voice?.channelId)) {
     return t("Stopped pending requests for your voice room.","Permintaan tertunda di kanal suaramu dihentikan.");
   }
   if (!queue?.songs.length || queue.stopped) return action === "status" ? health.status(client, guild.id, t)
@@ -284,7 +274,7 @@ async function run_music_action(source, action, value, panel_id) {
       return client.store.save_favorite(guild.id,user.id,url,(song.name || url).slice(0,100))
         ? t("Saved to `/music favorites`.","Disimpan di `/music favorites`.") : t("Already saved or your shelf is full.","Sudah tersimpan atau rak penuh.");
     }
-    if (action === "queue") return { embeds: [create_queue_embed(queue, value, client)] };
+    if (action === "queue") return { embeds: [create_queue_embed(queue, value, client)], components: queue_navigation(queue, value, t) };
     if (action === "status") {
       const embed = create_status_embed(queue, client);
       const last = health.recent_failure(guild.id);
@@ -294,6 +284,8 @@ async function run_music_action(source, action, value, panel_id) {
     return { embeds: [create_now_playing_embed(queue, client)] };
   }
   if (!in_voice) return t("Join my voice channel to control playback.", "Masuk ke kanal suara saya untuk mengontrol pemutaran.");
+  if (action === "party") return party_view(source, queue, t);
+  if (!can_control(source, member)) return t("Playback controls are reserved for the configured DJ role or server managers.", "Kontrol pemutaran hanya untuk peran DJ atau pengelola server.");
 
   try {
     if (["skip", "previous", "jump"].includes(action)) {
@@ -314,7 +306,7 @@ async function run_music_action(source, action, value, panel_id) {
       return action === "previous" ? t(`⏮️ Back to ${track}.`, `⏮️ Kembali ke ${track}.`) : t(`⏭️ Skipped to ${track}.`, `⏭️ Melompat ke ${track}.`);
     }
     if (action === "stop") {
-      cancel_requests(guild.id,voice_id);
+      requests.cancel(client.distube,guild.id,voice => voice === voice_id);
       for (const plugin of client.distube.plugins ?? []) plugin.cancel_loading?.(guild.id);
       await stop_music_queue(queue);
       return t("⏹️ Stopped playback and cleared the queue.", "⏹️ Pemutaran dihentikan dan antrean dikosongkan.");
@@ -323,7 +315,11 @@ async function run_music_action(source, action, value, panel_id) {
     const playback_action = action === "toggle_pause" ? (queue.paused ? "resume" : "pause") : action;
     let response;
 
-    if (playback_action === "pause") {
+    if (playback_action === "queue_edit") {
+      response = edit_upcoming(queue, value, t);
+      if (!response.changed) return response.text;
+      response = response.text;
+    } else if (playback_action === "pause") {
       await queue.pause();
       response = t("⏸️ Paused playback.", "⏸️ Pemutaran dijeda.");
     } else if (playback_action === "resume") {
@@ -336,7 +332,8 @@ async function run_music_action(source, action, value, panel_id) {
     } else if (playback_action === "volume") {
       queue.setVolume(value);
       response = t(`🔊 Volume set to **${queue.volume}%**.`, `🔊 Volume diatur ke **${queue.volume}%**.`);
-    } else if (playback_action === "loop") {
+    } else if (playback_action === "loop" || playback_action === "cycle_loop") {
+      if (playback_action === "cycle_loop") value = (queue.repeatMode + 1) % 3;
       if (queue.repeatMode !== value) queue.setRepeatMode(value);
       response = `🔁 ${t("Loop", "Ulangi")}: **${get_loop_name(t, queue.repeatMode)}**.`;
     } else if (playback_action === "seek") {

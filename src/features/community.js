@@ -21,6 +21,10 @@ const { event_time, birthday_day, timezone, time_pattern } = require("../service
 
 const badge_name = text("badge", "Badge name from /community badge_types", { required: true, max: 32 });
 const actions = {
+  time: ["Convert a local date to a Discord timestamp everyone can read", text("date", "YYYY-MM-DD HH:mm", {required:true,max:16}), text("zone", "IANA time zone (defaults to the server clock)", {max:80})],
+  event_edit: ["Edit an upcoming event in its original channel (Manage Server)", text("id", "Event reference from the event card", {required:true,max:20}),
+    text("title", "New title", {max:80}), text("description", "New event details", {max:800}), text("date", "New local date as YYYY-MM-DD HH:mm", {max:16})],
+  event_cancel: ["Cancel an upcoming event and close RSVPs (Manage Server)", text("id", "Event reference from the event card", {required:true,max:20})],
   event_create: [
     "Post an event with RSVP buttons in this channel (Manage Server)",
     text("title", "Event name", { required: true, max: 80 }),
@@ -66,6 +70,8 @@ function event_view(i, event, count) {
     { name: t("When", "Waktu"), value: `${stamp(event.starts, "F")}\n${stamp(event.starts)}`, inline: true },
     { name: t("Going", "Akan hadir"), value: String(count), inline: true }
   );
+  embed.setFooter({ text: `${t("Event reference", "Referensi acara")} · ${event.id}` });
+  if (event.cancelled) return { embeds: [embed.setTitle(`${t("Cancelled", "Dibatalkan")} · ${event.title}`).setColor(0xffc477)], components: [], allowedMentions: { parse: [] } };
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`rsvp:${event.id}:yes`)
@@ -80,13 +86,22 @@ function event_view(i, event, count) {
   return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
 }
 const refreshing = new Map();
+async function refresh_event(i, id, load_message) {
+  const task = (refreshing.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const message = await load_message();
+    const store = i.client.store;
+    return message.edit(event_view(i, store.event(i.guildId, id), store.rsvp_count(id)));
+  });
+  refreshing.set(id, task);
+  try { await task; } finally { if (refreshing.get(id) === task) refreshing.delete(id); }
+}
 async function handle_rsvp(i) {
   const [, id, choice] = i.customId.split(":"),
     s = i.client.store,
     t = get_translator(i);
   const event = s.event(i.guildId, id);
   if (
-    !event ||
+    !event || event.cancelled ||
     event.channel !== i.channelId ||
     event.message !== i.message.id ||
     event.starts <= Date.now() ||
@@ -96,15 +111,7 @@ async function handle_rsvp(i) {
   }
   s.rsvp(id, i.user.id, choice === "yes");
   await i.deferReply(private_flags);
-  const task = (refreshing.get(id) || Promise.resolve())
-    .catch(() => {})
-    .then(() => i.message.edit(event_view(i, event, s.rsvp_count(id))));
-  refreshing.set(id, task);
-  try {
-    await task;
-  } finally {
-    if (refreshing.get(id) === task) refreshing.delete(id);
-  }
+  await refresh_event(i, id, () => i.message);
   return i.editReply(
     choice === "yes" ? t("You’re on the list.", "Kamu masuk daftar.") : t("Your RSVP is withdrawn.", "RSVP-mu dibatalkan.")
   );
@@ -118,7 +125,28 @@ async function execute(i, action) {
     o = i.options,
     settings = s.get_settings(g);
   const say = (en, id) => reply_private(i, t(en, id));
-  if (["timezone", "quiet_hours", "announcements", "event_create"].includes(action) && !staff(i)) return staff_only(i);
+  if (action === "time") {
+    const zone = timezone(o.getString("zone")?.trim() || settings.timezone), date = o.getString("date", true);
+    const instant = zone && event_time(date, zone);
+    if (instant == null || !zone) return say("Choose a valid timezone and an unambiguous local date as YYYY-MM-DD HH:mm.", "Pilih zona waktu valid dan waktu lokal yang tidak ambigu dalam format YYYY-MM-DD HH:mm.");
+    return send_card(i, card(i,t("Clock", "Jam"),`${date} · ${zone}`,`${stamp(instant, "F")} · ${stamp(instant)}\n\n\`${stamp(instant,"F")}\``, "blue"),true);
+  }
+  if (["timezone", "quiet_hours", "announcements", "event_create", "event_edit", "event_cancel"].includes(action) && !staff(i)) return staff_only(i);
+  if (action === "event_edit" || action === "event_cancel") {
+    await i.deferReply(private_flags);
+    const id = o.getString("id", true).trim(), event = s.event(g, id);
+    if (!event || event.channel !== i.channelId || !event.message || event.cancelled || event.starts <= Date.now())
+      return say("Use the reference of an upcoming event in this channel.", "Gunakan referensi acara mendatang di kanal ini.");
+    const cancel = action === "event_cancel";
+    const title = o.getString("title")?.trim() ?? event.title, desc = o.getString("description")?.trim() ?? event.description;
+    const date = o.getString("date"), starts = date ? event_time(date, settings.timezone) : event.starts;
+    if (!title || !desc || !starts || starts <= Date.now()) return say("Supply a valid future local time and nonempty event details.", "Masukkan waktu lokal mendatang yang valid dan detail acara.");
+    const changed = cancel ? s.cancel_event(g, i.channelId, id, Date.now()) : s.edit_event(g, i.channelId, id, title, desc, starts, Date.now());
+    if (!changed) return say("This event is closed.", "Acara sudah ditutup.");
+    try { await refresh_event(i, id, () => i.channel.messages.fetch(event.message)); }
+    catch { return say("Calendar saved, but I could not update the original card. Check channel history and my permissions.", "Kalender disimpan, tetapi kartu asli tidak dapat diperbarui. Periksa izin kanal."); }
+    return cancel ? say("Event cancelled. RSVPs and reminders are closed.", "Acara dibatalkan. RSVP dan pengingat ditutup.") : say("Event updated. Existing RSVPs were kept.", "Acara diperbarui. RSVP yang ada dipertahankan.");
+  }
   if (action === "timezone") {
     const zone = timezone(o.getString("zone", true).trim());
     if (!zone) return say("Use an IANA timezone such as `Asia/Jakarta`.", "Gunakan zona waktu IANA seperti `Asia/Jakarta`.");
@@ -213,7 +241,7 @@ async function execute(i, action) {
     });
     const result = page_of(events, o.getInteger("page"), 8);
     const lines = result.rows.map(
-      e => `${stamp(e.starts, "f")}  ·  [${clean(e.title)}](https://discord.com/channels/${g}/${e.channel}/${e.message})`
+      e => `${stamp(e.starts, "f")}  ·  [${clean(e.title)}](https://discord.com/channels/${g}/${e.channel}/${e.message})\n\`${e.id}\``
     );
     return send_card(
       i,
@@ -235,7 +263,7 @@ async function execute(i, action) {
       if (
         !name ||
         !/^[\p{L}\p{N}][\p{L}\p{N} -]{0,31}$/u.test(name) ||
-        /^(trivia champion|event participant|community contributor)$/i.test(name)
+        /^(trivia champion|event participant|community contributor|puzzle regular)$/i.test(name)
       )
         return say(
           "Choose a distinct badge name using letters, numbers, spaces or hyphens.",

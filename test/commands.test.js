@@ -21,10 +21,10 @@ function create_interaction(values = {}) {
     id: "channel",
     isSendable: () => true,
     isThread: () => false,
-    permissionsFor: target => target === bot ? poll_permissions : new permission_set(permissions.ViewChannel),
+    permissionsFor: target => target === bot ? poll_permissions : new permission_set([permissions.ViewChannel, permissions.SendMessages]),
     async send(payload) {
       messages.push(payload);
-      return { url: "https://discord.com/channels/server/channel/message" };
+      return { id: "message", url: "https://discord.com/channels/server/channel/message" };
     }
   };
   const interaction = {
@@ -56,8 +56,8 @@ test("the command loader registers every slash command with valid snake_case nam
   load_commands(client);
 
   assert.deepEqual([...client.commands.values()].filter(c=>!c.shortcut).map(c=>c.data.name).sort(), [
-    "afterhours", "avatar", "community", "compliment", "fun", "help", "leaderboard", "lounge", "music", "onboarding",
-    "play", "poll", "profile", "rank", "rep", "roles", "settings", "skip", "social", "store", "suggest", "ticket"
+    "afterhours", "avatar", "community", "compliment", "fun", "help", "leaderboard", "lounge", "moderation", "music", "onboarding",
+    "play", "poll", "profile", "rank", "reminder", "rep", "roles", "settings", "skip", "social", "store", "suggest", "ticket"
   ]);
   assert.ok(client.commands.size >= 45 && client.commands.size <= 100);
   for (const [name,path] of Object.entries(shortcuts)) {
@@ -91,6 +91,7 @@ test("ordinary messages get XP while bots, DMs and prefix commands do not", asyn
     client,
     author: { id: "member", bot: false },
     content: "good evening",
+    createdTimestamp: 123456,
     guildId: "server",
     guild: { id: "server" },
     inGuild: () => true,
@@ -103,7 +104,7 @@ test("ordinary messages get XP while bots, DMs and prefix commands do not", asyn
   await on_message({ ...message, content: "S!skip" });
   await on_message(message);
 
-  assert.deepEqual(awards, [["server", "member"]]);
+  assert.deepEqual(awards, [["server", "member", 123456]]);
   assert.match(replies[0], /Nothing is playing/);
   assert.match(replies[1].content, /Level 1/);
   assert.deepEqual(replies[1].allowedMentions.users, ["member"]);
@@ -146,6 +147,8 @@ test("a moderator can configure suggestions, and /suggest posts a native vote th
   const { interaction, messages, replies } = create_interaction({ action: "set_suggestions", idea: "Movie night" });
   let channel_id = null;
   interaction.client.store = {
+    take_cooldown: () => null,
+    add_idea: (g,ch,id) => assert.deepEqual([g,ch,id], ["server","channel","message"]),
     set_suggestions_channel(guild_id, id) {
       assert.equal(guild_id, "server");
       channel_id = id;
@@ -216,7 +219,7 @@ test("/help can open a topic directly after an ephemeral acknowledgement", async
     guildId: "guild",
     client: {},
     async deferReply(options) { steps.push(options.flags); },
-    options: { getString(name) { assert.equal(name, "topic"); steps.push("read_topic"); return "music"; } },
+    options: { getString(name) { if (name === "command") return null; assert.equal(name, "topic"); steps.push("read_topic"); return "music"; } },
     async editReply(payload) { steps.push(payload.embeds[0].toJSON().title); }
   });
   assert.deepEqual(steps, [64, "read_topic", "Take the aux"]);

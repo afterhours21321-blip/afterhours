@@ -11,11 +11,12 @@ const { configure_payments } = require("./src/services/midtrans");
 const { configure_event_notifier } = require("./src/services/event_notifier");
 const { configure_groq_chat } = require("./src/handlers/groq_chat_handler");
 const { start_webhook_server } = require("./src/handlers/webhook_handler");
-const { log_error } = require("./src/services/errors");
+const { log_error, ConfigurationError } = require("./src/services/errors");
 const { acquire_instance_lock } = require("./src/services/instance_lock");
+const { create_runtime } = require("./src/services/runtime");
 
 async function start() {
-  if (!process.env.discord_token) throw new Error("set discord_token in .env before starting Afterhours");
+  if (!process.env.discord_token) throw new ConfigurationError("Set discord_token in .env before starting Afterhours");
   const data_directory = join(__dirname, "data");
   const release_instance_lock = acquire_instance_lock(join(data_directory, "instance_lock.sqlite"));
   process.once("exit", release_instance_lock);
@@ -35,6 +36,25 @@ async function start() {
     allowedMentions: { parse: [], repliedUser: false }
   });
 
+  client.runtime = create_runtime(client, release_instance_lock);
+  const shutdown = () => {
+    setTimeout(() => process.exit(1), 20000).unref();
+    client.runtime.close().then(() => process.exit(0), error => {
+      log_error("shutdown", error);
+      process.exit(1);
+    });
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
+  try {
+    await connect(client, data_directory);
+  } catch (error) {
+    await client.runtime.close();
+    throw error;
+  }
+}
+
+async function connect(client, data_directory) {
   client.commands = new collection();
   client.store = create_store(join(data_directory, "afterhours.sqlite"));
   client.payments = configure_payments(process.env);
@@ -46,7 +66,7 @@ async function start() {
   register_music_events(client.distube);
 
   await client.login(process.env.discord_token);
-  start_webhook_server(client, process.env);
+  if (!client.runtime.stopping) client.webhook_server = start_webhook_server(client, process.env);
 }
 
 start().catch(error => {

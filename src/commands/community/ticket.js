@@ -15,7 +15,8 @@ module.exports = require("../../services/command_tools").extend_command({
     .addSubcommand(command => command.setName("panel").setDescription("Post the ticket button in this channel (Manage Server)"))
     .addSubcommand(command => command.setName("disable").setDescription("Stop new tickets without deleting existing ones (Manage Server)"))
     .addSubcommand(command => command.setName("open").setDescription("Open a private support ticket")
-      .addStringOption(option => option.setName("subject").setDescription("Optional topic for support staff").setMaxLength(200)))
+       .addStringOption(option => option.setName("subject").setDescription("Optional topic for support staff").setMaxLength(200)))
+    .addSubcommand(command => command.setName("follow_up").setDescription("Open a fresh private conversation about your last closed ticket"))
     .addSubcommand(command => command.setName("close").setDescription("Close this ticket and archive the channel for staff")),
 
   async execute(interaction) {
@@ -23,6 +24,11 @@ module.exports = require("../../services/command_tools").extend_command({
     const t = get_translator(interaction);
     const action = options.getSubcommand();
     if (action === "open") return open_ticket(interaction, options.getString("subject")?.trim());
+    if (action === "follow_up") {
+      const last = client.store.last_closed_ticket(guild.id,interaction.user.id);
+      if (!last) return reply_private(interaction,t("No previous ticket here. Use `/ticket open` to start one.", "Belum ada tiket sebelumnya. Mulai dengan `/ticket open`."));
+      return open_ticket(interaction,t(`Follow-up to ticket ${last.channel_id}`, `Tindak lanjut tiket ${last.channel_id}`));
+    }
     if (action === "close") return close_ticket(interaction);
     if (!interaction.memberPermissions?.has(permissions.ManageGuild)) {
       return reply_private(interaction, t("You need Manage Server to configure tickets.", "Kamu perlu izin Kelola Server untuk mengatur tiket."));
@@ -46,6 +52,9 @@ module.exports = require("../../services/command_tools").extend_command({
     const settings = client.store.get_settings(guild.id);
     const role_id = options.getRole("staff_role")?.id ?? settings.ticket_staff_role_id;
     const role = await resolve_resource(guild.roles, role_id, 10011);
+    const onboarding = client.store.get_onboarding(guild.id);
+    if (role && (role.id === onboarding.auto_role_id || onboarding.self_role_ids.includes(role.id)))
+      return reply_private(interaction, t("Choose a dedicated staff role, not a join or self-serve role.", "Pilih peran khusus staf, bukan peran otomatis atau pilihan anggota."));
     if (role_id && (!role || role.id === guild.id || role.managed)) {
       return reply_private(interaction, t("Choose a regular staff role, not @everyone or an integration role.",
         "Pilih peran staf biasa, bukan @everyone atau peran integrasi."));

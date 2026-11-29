@@ -7,10 +7,14 @@ const {
 const { create_progress_bar, create_themed_embed } = require("./theme");
 const { get_translator } = require("./i18n");
 const { log_error } = require("./errors");
+const { formatDuration } = require("distube");
+const { match_source } = require("./spotify_resolver");
 
 const loop_names = ["Off", "Track", "Queue"];
 const localized_loop_names = ["Mati", "Lagu", "Antrean"];
 const panel_states = new WeakMap();
+const { randomUUID } = require("node:crypto");
+const tokens = new WeakMap();
 const page_size = 8;
 const manual_refresh_interval = 5_000;
 
@@ -54,7 +58,7 @@ function create_now_playing_embed(queue, client = queue.textChannel?.client) {
     : t("Night Shift Player · Refresh to update position", "Pemutar Night Shift · Perbarui untuk melihat posisi");
   const embed = create_themed_embed(client, t("Night Shift Player", "Pemutar Night Shift"), tone)
     .setTitle(title)
-    .setDescription(`**${format_track(song, t)}**\n-# ${artist}  ·  ${song.isLive ? "LIVE" : duration}`)
+    .setDescription(`**${format_track(song, t)}**\n${artist}  ·  ${song.source === "discord" ? "Discord MP3" : match_source(song) ? `Spotify → ${match_source(song)}` : "YouTube"}  ·  ${song.isLive ? "LIVE" : duration}`)
     .addFields(
       { name: t("Position", "Posisi"), value: `${timeline}${position}` },
       { name: t("Requested by", "Diminta oleh"), value: song.user ? `<@${song.user.id}>` : t("Unknown", "Tidak diketahui"), inline: true },
@@ -84,6 +88,7 @@ function create_queue_embed(queue, requested_page, client = queue.textChannel?.c
   const pages = Math.max(1, Math.ceil(count / page_size));
   const page = Math.max(1, Math.min(pages, requested_page ?? 1));
   const start = (page - 1) * page_size + 1;
+  const seconds = queue.songs.slice(1).reduce((total, song) => total + (Number.isFinite(song.duration) && !song.isLive ? song.duration : 0), 0);
   const upcoming = queue.songs.slice(start, start + page_size).map((song, index) => {
     return `**${start + index}.** ${format_track(song, t)} · ${song.formattedDuration ?? t("Unknown", "Tidak diketahui")}`;
   });
@@ -92,8 +97,22 @@ function create_queue_embed(queue, requested_page, client = queue.textChannel?.c
   return create_themed_embed(client, t("Music", "Musik"), "blue")
     .setTitle(t("Up next", "Berikutnya"))
     .setDescription(`**${status}:** ${format_track(queue.songs[0], t)}\n\n${upcoming.join("\n") || t("Nothing queued", "Tidak ada antrean")}`)
-    .setFooter({ text: t(`Page ${page} of ${pages} · ${count} upcoming · /music jump to choose a track`,
-      `Halaman ${page} dari ${pages} · ${count} lagu berikutnya · /music jump untuk memilih lagu`) });
+    .setFooter({ text: t(`Page ${page} of ${pages} · ${count} upcoming · ${formatDuration(seconds)} known duration`,
+      `Halaman ${page} dari ${pages} · ${count} lagu berikutnya · ${formatDuration(seconds)} durasi diketahui`) });
+}
+
+function queue_token(queue) {
+  if (!tokens.has(queue)) tokens.set(queue, randomUUID());
+  return tokens.get(queue);
+}
+
+function queue_navigation(queue, requested, t) {
+  const pages = Math.max(1, Math.ceil((queue.songs.length - 1) / page_size));
+  if (pages === 1) return [];
+  const n = Math.min(pages, Math.max(1, requested ?? 1));
+  const button = (page, label) => new button_builder().setStyle(button_style.Secondary).setLabel(label)
+    .setCustomId(`musicpage:${queue_token(queue)}:${page}`).setDisabled(page < 1 || page > pages);
+  return [new action_row_builder().addComponents(button(n - 1,t("Previous page","Halaman sebelumnya")),button(n + 1,t("Next page","Halaman berikutnya")))];
 }
 
 function create_panel_rows(queue) {
@@ -109,11 +128,15 @@ function create_panel_rows(queue) {
   );
   const tools = new action_row_builder().addComponents(
     new button_builder().setCustomId("music_queue").setLabel(t("Queue", "Antrean")).setEmoji("🎶").setStyle(button_style.Secondary),
+    new button_builder().setCustomId("music_shuffle").setLabel(t("Shuffle", "Acak")).setDisabled(queue.songs.length < 3).setStyle(button_style.Secondary),
+    new button_builder().setCustomId("music_loop").setLabel(`${t("Repeat", "Ulangi")}: ${get_loop_name(t, queue.repeatMode)}`).setStyle(button_style.Secondary),
     new button_builder().setCustomId("music_refresh").setLabel(t("Refresh", "Perbarui")).setEmoji("🔄").setStyle(button_style.Secondary)
   );
   const url = get_track_url(queue.songs[0]);
-  if (url) tools.addComponents(new button_builder().setCustomId("music_favorite").setStyle(button_style.Secondary).setLabel(t("Favorite","Favorit")).setEmoji("💜"),
-    new button_builder().setStyle(button_style.Link).setLabel(t("Open on YouTube", "Buka di YouTube")).setURL(url));
+  if (url) {
+    tools.addComponents(new button_builder().setCustomId("music_favorite").setStyle(button_style.Secondary).setLabel(t("Favorite","Favorit")).setEmoji("💜"));
+    controls.addComponents(new button_builder().setStyle(button_style.Link).setLabel(t("Open on YouTube", "Buka di YouTube")).setURL(url));
+  }
 
   return [controls, tools];
 }
@@ -152,7 +175,10 @@ function refresh_music_panel(queue) {
     panel_states.set(queue, panel);
   }
 
+  if (panel.scheduled) return panel.task;
+  panel.scheduled = true;
   panel.task = panel.task.then(async () => {
+    panel.scheduled = false;
     if (queue.stopped || !queue.songs.length) {
       if (!panel.message) return false;
 
@@ -198,5 +224,5 @@ async function request_music_refresh(queue, now = Date.now(), t = get_panel_tran
 
 module.exports = {
   get_loop_name, format_track, create_now_playing_embed, create_queue_embed, create_status_embed,
-  is_current_panel, refresh_music_panel, request_music_refresh
+  is_current_panel, refresh_music_panel, request_music_refresh, queue_token, queue_navigation
 };

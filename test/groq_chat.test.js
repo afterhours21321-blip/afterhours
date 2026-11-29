@@ -213,3 +213,28 @@ test("a configured AI room is visible in help and only its deletion clears the s
   store.clear_ai_chat_channel("guild", "ai_room");
   assert.equal(store.get_ai_chat_channel("guild"), null);
 });
+
+test("opting out while queued deletes preferences and blocks forwarding; ticket text stays local", async context => {
+  const {store,client,message,replies} = create_fixture(context);
+  const requests = [];
+  let finish;
+  client.groq_chat = configure_groq_chat({groq_api_key:"test"}, async (_url,r) => {
+    requests.push(JSON.parse(r.body).messages[1].content);
+    await new Promise(resolve=>{finish=resolve;});
+    return provider_reply("ok");
+  });
+  const first = on_message(message);
+  const queued = on_message({...message,author:{id:"second"},content:"second request"});
+  store.enable_memory("guild","second");
+  store.set_ai_blocked("guild","second",true);
+  store.set_ai_blocked("guild","user",true);
+  finish();
+  await Promise.all([first,queued]);
+  assert.deepEqual(requests,[message.content]);
+  assert.deepEqual(replies,[]);
+  assert.equal(store.memory("guild","second"),undefined);
+  store.set_ai_blocked("guild","user",false);
+  store.add_ticket("ai_room","guild","user","staff");
+  await on_message(message);
+  assert.equal(requests.length,1);
+});

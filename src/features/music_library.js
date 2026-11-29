@@ -1,5 +1,5 @@
 const { PermissionFlagsBits: P } = require("discord.js");
-const { text, bool, page, card, send_card, private_flags, page_of, clean } = require("../services/command_tools");
+const { text, integer, bool, page, card, send_card, private_flags, page_of, clean } = require("../services/command_tools");
 const { get_translator } = require("../services/i18n");
 const { reply_private } = require("../services/replies");
 const { normalize_music_query, play_track, get_queue_voice_id } = require("../services/music");
@@ -16,6 +16,9 @@ const actions = {
   ],
   favorites: ["Browse your private collection of favorite tracks", page],
   playlist_create: ["Create a personal playlist in this server", name_option],
+  playlist_rename: ["Rename a playlist and keep its tracks", name_option, text("new_name", "New playlist name", { required: true, max: 40 })],
+  playlist_move: ["Move a playlist track to another numbered position", name_option,
+    integer("from", "Track number", { required: true, min: 1, max: 25 }), integer("to", "New position", { required: true, min: 1, max: 25 })],
   playlist_add: ["Add the current track or a YouTube video to your playlist", name_option, link],
   playlist_play: ["Queue the tracks in one of your playlists, in order", name_option],
   playlists: ["List your playlists, or show tracks in a playlist", text("name", "Playlist to open", { max: 40 }), page],
@@ -76,7 +79,7 @@ async function execute(i, action) {
     const lists = action === "playlists" && !name;
     const all = action === "favorites" ? s.favorites(g, u) : lists ? s.playlists(g, u) : s.playlist_tracks(g, u, name);
     const result = page_of(all, o.getInteger("page"), 8);
-    const lines = result.rows.map(r => (lists ? `**${clean(r.name)}**  ·  ${r.size} ♪` : `[${clean(r.title)}](${r.url})`));
+    const lines = result.rows.map((r, index) => (lists ? `**${clean(r.name)}**  ·  ${r.size} ♪` : `${name ? `${result.offset + index + 1}. ` : ""}[${clean(r.title)}](${r.url})`));
     return send_card(
       i,
       card(
@@ -89,6 +92,14 @@ async function execute(i, action) {
       true
     );
   }
+  if (action === "playlist_rename") {
+    const next = o.getString("new_name", true).trim();
+    return s.rename_playlist(g, u, name, next) ? say(`Renamed to **${clean(next)}**.`, `Nama diubah menjadi **${clean(next)}**.`)
+      : say("Check the playlist exists and choose an unused name.", "Pastikan daftar putar ada dan pilih nama yang belum dipakai.");
+  }
+  if (action === "playlist_move") return s.move_track(g, u, name, o.getInteger("from", true), o.getInteger("to", true))
+    ? say("Track moved. See `/music playlists` for the new order.", "Lagu dipindah. Lihat urutannya di `/music playlists`.")
+    : say("Choose two track numbers from this playlist.", "Pilih dua nomor lagu dari daftar putar ini.");
   if (action === "playlist_create")
     return s.create_playlist(g, u, name)
       ? say(

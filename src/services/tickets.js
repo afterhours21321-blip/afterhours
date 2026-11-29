@@ -33,6 +33,9 @@ async function ticket_config(guild, store) {
   const category = cfg.ticket_category_id ? await resolve_resource(guild.channels,cfg.ticket_category_id,10003) : dedicated_category(guild);
   if (category?.type !== channel_type.GuildCategory) return {problem:t("No ticket category is available. Staff: run `/ticket setup` to create one.","Kategori tiket belum tersedia. Staf: jalankan `/ticket setup` untuk membuatnya.")};
   const staff = await resolve_resource(guild.roles,cfg.ticket_staff_role_id,10011);
+  const onboarding = store.get_onboarding(guild.id);
+  if (staff && (onboarding.auto_role_id === staff.id || onboarding.self_role_ids.includes(staff.id)))
+    return { problem: t("Select a support role that is not an onboarding or self-serve role.", "Pilih peran bantuan yang bukan peran otomatis atau pilihan anggota.") };
   if (cfg.ticket_staff_role_id && (!staff || staff.managed || staff.id === guild.id)) return {problem:t("The saved support role is unavailable. Select a regular role with `/ticket setup`.","Peran bantuan tidak tersedia. Pilih peran biasa dengan `/ticket setup`.")};
   const bot = guild.members.me || await guild.members.fetchMe();
   if (bot.permissions && !bot.permissions.has(permissions.ManageRoles)) return {problem:t("Grant Manage Roles on the bot’s server role so it can archive private tickets.","Berikan Kelola Peran pada peran server bot agar bot bisa mengarsipkan tiket privat.")};
@@ -107,6 +110,8 @@ async function open_ticket(interaction, subject) {
 
     const { category, staff, bot, problem } = await ticket_config(guild, store);
     if (problem) return reply_private(interaction, problem);
+    const retry = store.take_cooldown(guild.id, user.id, "open_ticket", 120000);
+    if (retry) return reply_private(interaction, t(`You can start another ticket <t:${Math.ceil(retry/1000)}:R>.`, `Kamu bisa membuka tiket lagi <t:${Math.ceil(retry/1000)}:R>.`));
     const channel = await guild.channels.create({
       name: `ticket-${user.id.slice(-8)}`,
       type: channel_type.GuildText,

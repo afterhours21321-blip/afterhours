@@ -13,7 +13,8 @@ function load_events(client) {
 
     const handle_event = async (...args) => {
       try {
-        await event.execute(...args);
+        if (client.runtime) await client.runtime.run(() => event.execute(...args));
+        else await event.execute(...args);
       } catch (error) {
         log_error(`event ${event.name}`, error);
       }

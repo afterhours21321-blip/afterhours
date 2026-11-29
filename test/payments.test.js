@@ -37,6 +37,7 @@ test("QRIS checkout opts into Midtrans Other QRIS and doesn't reuse an all-metho
   });
   const client = { store, payments: { guild_id, gateway } };
   const product = { product_id: "pass", name: "Lounge pass", amount: 10_000 };
+  store.set_product(guild_id, product.product_id, product.name, product.amount, true);
   const all = await open_checkout(client, guild_id, buyer_id, product, "all", 10_000);
   const qr = await open_checkout(client, guild_id, buyer_id, product, "qris", 22_000);
   const again = await open_checkout(client, guild_id, buyer_id, product, "qris", 23_000);

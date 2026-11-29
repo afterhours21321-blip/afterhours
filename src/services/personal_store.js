@@ -36,6 +36,12 @@ function create_personal_store(db) {
       stmt("DELETE FROM channel_audio WHERE guild=? AND channel=? AND name=?").run(g, ch, name),
     clear_channel_audio: (g, ch) => stmt("DELETE FROM channel_audio WHERE guild=? AND channel=?").run(g, ch),
     memory: (g, u) => stmt("SELECT genre,style FROM ai_preferences WHERE guild=? AND user=?").get(g, u),
+    ai_blocked: (g, u) => Boolean(stmt("SELECT 1 FROM ai_opt_outs WHERE guild=? AND user=?").get(g,u)),
+    set_ai_blocked: (g, u, blocked) => transaction(() => {
+      if (!blocked) return stmt("DELETE FROM ai_opt_outs WHERE guild=? AND user=?").run(g,u);
+      stmt("INSERT OR IGNORE INTO ai_opt_outs VALUES(?,?)").run(g,u);
+      stmt("DELETE FROM ai_preferences WHERE guild=? AND user=?").run(g,u);
+    }),
     enable_memory: (g, u) => stmt("INSERT OR IGNORE INTO ai_preferences(guild,user) VALUES(?,?)").run(g, u),
     set_memory: (g, u, genre, style) =>
       stmt("UPDATE ai_preferences SET genre=?,style=? WHERE guild=? AND user=?").run(genre, style, g, u).changes,
@@ -67,15 +73,18 @@ function create_personal_store(db) {
         `INSERT OR IGNORE INTO playlists SELECT ?,?,? WHERE (SELECT COUNT(*) FROM playlists WHERE guild=? AND user=?)<20`
       ).run(g, u, name, g, u).changes,
     playlist_tracks: (g, u, name) =>
-      stmt("SELECT url,title FROM playlist_tracks WHERE guild=? AND user=? AND name=? ORDER BY rowid").all(g, u, name),
+      stmt("SELECT url,title FROM playlist_tracks WHERE guild=? AND user=? AND name=? ORDER BY position,rowid").all(g, u, name),
     add_track: (g, u, name, url, title) =>
-      stmt(`INSERT OR IGNORE INTO playlist_tracks SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM playlists WHERE guild=? AND user=? AND name=?)
+      stmt(`INSERT OR IGNORE INTO playlist_tracks(guild,user,name,url,title,position) SELECT ?,?,?,?,?,
+      (SELECT COALESCE(MAX(position),0)+1 FROM playlist_tracks WHERE guild=? AND user=? AND name=?)
+      WHERE EXISTS(SELECT 1 FROM playlists WHERE guild=? AND user=? AND name=?)
       AND (SELECT COUNT(*) FROM playlist_tracks WHERE guild=? AND user=? AND name=?)<25`).run(
         g,
         u,
         name,
         url,
         title,
+        g, u, name,
         g,
         u,
         name,
@@ -85,6 +94,18 @@ function create_personal_store(db) {
       ).changes,
     remove_track: (g, u, name, url) =>
       stmt("DELETE FROM playlist_tracks WHERE guild=? AND user=? AND name=? AND url=?").run(g, u, name, url).changes,
+    rename_playlist: (g, u, name, next) => transaction(() => {
+      if (!next || next.length > 40 || !stmt("UPDATE OR IGNORE playlists SET name=? WHERE guild=? AND user=? AND name=?").run(next, g, u, name).changes) return false;
+      stmt("UPDATE playlist_tracks SET name=? WHERE guild=? AND user=? AND name=?").run(next, g, u, name);
+      return true;
+    }),
+    move_track: (g, u, name, from, to) => transaction(() => {
+      const rows = stmt("SELECT rowid FROM playlist_tracks WHERE guild=? AND user=? AND name=? ORDER BY position,rowid").all(g, u, name);
+      if (![from, to].every(n => Number.isInteger(n) && n >= 1 && n <= rows.length)) return false;
+      rows.splice(to - 1, 0, rows.splice(from - 1, 1)[0]);
+      rows.forEach((row, index) => stmt("UPDATE playlist_tracks SET position=? WHERE rowid=?").run(index + 1, row.rowid));
+      return true;
+    }),
     delete_playlist: (g, u, name) =>
       transaction(() => {
         stmt("DELETE FROM playlist_tracks WHERE guild=? AND user=? AND name=?").run(g, u, name);

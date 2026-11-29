@@ -1,4 +1,4 @@
-const { randomInt } = require("node:crypto");
+const { randomInt, randomBytes } = require("node:crypto");
 const { PermissionFlagsBits: P } = require("discord.js");
 const {
   text,
@@ -183,7 +183,7 @@ async function execute(i, action) {
         "Submit plain text without links, invites or mentions.",
         "Kirim teks biasa tanpa tautan, undangan, atau sebutan."
       );
-    const result = s.submit_confession(g, u, destination.id, i.id, body);
+    const result = s.submit_confession(g, u, destination.id, randomBytes(8).toString("hex"), body);
     if (result.retry)
       return say(`You can submit another note ${stamp(result.retry)}.`, `Kamu bisa mengirim lagi ${stamp(result.retry)}.`);
     if (result.full) return say("The review queue is full. Try later.", "Antrean tinjauan penuh. Coba lagi nanti.");

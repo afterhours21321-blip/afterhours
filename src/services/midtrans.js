@@ -23,7 +23,7 @@ function create_midtrans_gateway(server_key, fetch_request = fetch) {
       signal: AbortSignal.timeout(8_000)
     });
     if (response.status === 404 && !payload) return null;
-    if (!response.ok) throw new Error(`Midtrans sandbox returned HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`Midtrans sandbox returned HTTP ${response.status}`), { status: response.status });
 
     try {
       return await response.json();

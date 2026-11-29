@@ -1,3 +1,4 @@
+const { read_text } = require("./provider_body");
 const traditional = {
   "twinkle twinkle little star": {
     artist: "Jane Taylor (1806)",
@@ -41,7 +42,7 @@ async function lookup_lyrics(song, client_id, request = fetch) {
   }).toString();
   const response = await request(url, { redirect: "error", signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Lyrics provider unavailable");
-  const payload = await response.json();
+  const payload = JSON.parse(await read_text(response, 512000));
   if (payload.headers?.status !== "success") throw new Error("Lyrics lookup failed");
   for (const row of payload.results || []) {
     const match = /^https?:\/\/creativecommons\.org\/licenses\/(by(?:-sa)?)\/(\d\.\d)\/?$/i.exec(row.license_ccurl || "");

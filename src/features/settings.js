@@ -5,8 +5,15 @@ const { ChannelType: C, PermissionFlagsBits: P } = require("discord.js");
 const { setup_layout } = require("../services/server_layout");
 const { announce_release, update_channel } = require("../services/releases");
 const { private_flags } = require("../services/command_tools");
+const { mention_guard } = require("./mention_guard");
+const { command_metrics } = require("../services/command_metrics");
 
 const actions = {
+  health: ["See gateway latency, provider availability and aggregate command health for this session"],
+  mention_guard: ["Configure Discord’s native mention-spam guard (Manage Server)", integer("limit", "Unique role/user mention limit, 0 turns off the Afterhours rule", {required:true,min:0,max:50})],
+  xp: ["Set whether ordinary chat earns XP and posts level-up notices", bool("enabled", "Award chat XP", {required:true}), bool("notices", "Post level-up notices")],
+  dj: ["Restrict playback controls to a DJ role and managers, or omit the role for shared controls",
+    sub => sub.addRoleOption(o => o.setName("role").setDescription("DJ role for this server"))],
   server_layout: ["Connect or create the server guide, music channel, voice hub, updates and private ticket desk"],
   update_channel: ["Set where the bot announces releases, use auto-discovery, or turn updates off",
     text("mode","How to route release notes",{required:true,choices:["set","auto","off"]}),
@@ -32,10 +39,33 @@ const actions = {
 };
 async function execute(i, action) {
   if (!staff(i)) return staff_only(i);
+  if (action === "mention_guard") return mention_guard(i);
   const t = get_translator(i),
     s = i.client.store,
     g = i.guildId,
     o = i.options;
+  if (action === "health") {
+    const stats = command_metrics(i.guild), ping = i.client.ws?.ping;
+    return send_card(i,card(i, t("Operations", "Operasi"),t("Session health", "Kesehatan sesi"),
+      t("This server since startup. Counts contain no names, command arguments or messages.", "Server ini sejak bot dimulai. Hitungan tidak menyimpan nama, argumen perintah, atau pesan."), "blue").addFields(
+      { name:"Gateway", value: Number.isFinite(ping) && ping >= 0 ? `${ping} ms` : "—", inline:true },
+      { name:t("Slash requests / failures", "Permintaan slash / gagal"), value:`${stats.requests} / ${stats.errors}`, inline:true },
+      { name:t("Mean completion", "Rata-rata penyelesaian"), value:`${stats.mean_ms} ms`, inline:true },
+      { name:t("AI provider configured", "Layanan AI dikonfigurasi"), value: i.client.groq_chat ? t("Yes", "Ya") : t("No", "Tidak"), inline:true }), true);
+  }
+  if (action === "xp") {
+    const notices = o.getBoolean("notices");
+    s.set_settings(g, { chat_xp: Number(o.getBoolean("enabled", true)), ...(notices != null && { level_notices: Number(notices) }) });
+    return reply_private(i, t("Chat XP settings saved.", "Pengaturan XP obrolan disimpan."));
+  }
+  if (action === "dj") {
+    const role = o.getRole("role");
+    const onboarding = s.get_onboarding(g);
+    if (role && (role.id === onboarding.auto_role_id || onboarding.self_role_ids.includes(role.id))) return reply_private(i, t("Choose a DJ role outside onboarding and self-serve roles.", "Pilih peran DJ selain peran otomatis dan pilihan anggota."));
+    if (role && (role.id === g || role.managed)) return reply_private(i, t("Select a regular DJ role.", "Pilih peran DJ biasa."));
+    s.set_settings(g, { dj_role_id: role?.id ?? null });
+    return reply_private(i, role ? t(`DJ controls: <@&${role.id}> and server managers.`, `Kontrol DJ: <@&${role.id}> dan pengelola server.`) : t("Listeners share playback controls.", "Kontrol pemutaran dibagikan kepada pendengar."));
+  }
   if (action === "server_layout") {
     if (!i.memberPermissions.has(P.ManageChannels)) return reply_private(i,t("Manage Channels is required to organize the server.","Kelola Kanal diperlukan untuk mengatur server."));
     await i.deferReply(private_flags);
@@ -63,6 +93,8 @@ async function execute(i, action) {
       updates = update_channel(i.guild,cfg),
       off = t("Off", "Nonaktif");
     const fields = [
+      [t("Chat XP / notices", "XP obrolan / notifikasi"), [cfg.chat_xp, cfg.level_notices].map(on => on ? t("On", "Aktif") : off).join(" / ")],
+      [t("DJ role", "Peran DJ"), cfg.dj_role_id ? `<@&${cfg.dj_role_id}>` : t("Shared controls", "Kontrol bersama")],
       [t("AI room", "Kanal AI"), ai ? `<#${ai}>` : off],
       [t("Member / server cooldown", "Jeda anggota / server"), `${cfg.ai_member_seconds}s / ${cfg.ai_global_seconds}s`],
       [t("Timezone", "Zona waktu"), cfg.timezone],

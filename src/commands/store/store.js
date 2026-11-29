@@ -43,7 +43,8 @@ function create_order_view(interaction, order) {
 
 module.exports = require("../../services/command_tools").extend_command({
   data: new slash_command_builder().setName("store").setDescription("Browse products and manage sandbox orders")
-    .addSubcommand(command => command.setName("catalog").setDescription("See items in the Afterhours store"))
+    .addSubcommand(command => command.setName("catalog").setDescription("See items in the Afterhours store")
+      .addIntegerOption(o => o.setName("page").setDescription("Catalog page").setMinValue(1)))
     .addSubcommand(command => command.setName("product_set").setDescription("Add or update a product (Manage Server)")
       .addStringOption(product_option)
       .addStringOption(option => option.setName("name").setDescription("Display name").setMaxLength(45).setRequired(true))
@@ -73,12 +74,13 @@ module.exports = require("../../services/command_tools").extend_command({
     const private_flags = { flags: message_flags.Ephemeral };
 
     if (action === "catalog") {
-      const products = store.inventory(guild_id).filter(p=>p.active).slice(0,20);
+      const page = options.getInteger("page") ?? 1;
+      const products = store.catalog_page(guild_id,page);
       const items = products.map(p => `**${escape_markdown(p.name)}**  ·  ${format_amount(p.amount)}\n\`${p.product_id}\`${p.stock_limit == null?"":`  ·  ${Math.max(0,p.stock_limit-p.sales-p.reserved)} ${t("available","tersedia")}`}`);
       const embed = create_themed_embed(client, t("Store", "Toko"), "mint")
         .setTitle(t("Afterhours catalog", "Katalog Afterhours"))
         .setDescription(items.join("\n\n") || t("There are no products listed yet.", "Belum ada produk yang ditampilkan."))
-        .setFooter({ text: t("Test payments only · /store checkout", "Khusus pembayaran uji · /store checkout") });
+        .setFooter({ text: t(`Page ${page} · Test payments only · /store checkout`, `Halaman ${page} · Khusus pembayaran uji · /store checkout`) });
       return interaction.reply({ embeds: [embed], ...private_flags });
     }
 
@@ -114,6 +116,7 @@ module.exports = require("../../services/command_tools").extend_command({
       }
       if (result.sold_out) return reply_private(interaction,t("This product is out of available stock.","Stok produk ini habis."));
       if (result.retry) return reply_private(interaction, t("Wait a few seconds before opening another checkout.", "Tunggu beberapa detik sebelum membuka halaman pembayaran lain."));
+      if (result.unconfirmed) return reply_private(interaction,t(`No checkout link is confirmed for \`${result.order.order_id}\`. The reservation is pending. Check it with /store order; Afterhours will verify it after expiry.`, `Belum ada tautan pembayaran terkonfirmasi untuk \`${result.order.order_id}\`. Reservasi masih tertunda. Periksa dengan /store order; Afterhours akan memverifikasinya setelah kedaluwarsa.`));
       return interaction.editReply(create_order_view(interaction, result.order));
     }
 

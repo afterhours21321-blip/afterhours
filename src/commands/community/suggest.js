@@ -26,20 +26,24 @@ module.exports = {
       return reply_private(interaction, t("Suggestions aren't set up. Ask a moderator to use `/community set_suggestions`.",
         "Saran belum diatur. Minta moderator menggunakan `/community set_suggestions`."));
     }
-    if (!channel.permissionsFor(user)?.has(permissions.ViewChannel)) {
+    if (!channel.permissionsFor(user)?.has([permissions.ViewChannel, permissions.SendMessages]) || interaction.member?.communicationDisabledUntilTimestamp > Date.now()) {
       return reply_private(interaction, t("You need access to the suggestions channel to post an idea.", "Kamu perlu akses ke kanal saran untuk mengirim ide."));
     }
 
     const error = get_poll_permission_error(channel, channel.permissionsFor(client.user), t);
     if (error) return reply_private(interaction, error);
 
+    const retry = client.store.take_cooldown(guild.id,user.id,"suggestion",60000);
+    if (retry) return reply_private(interaction,t("Give the board a minute before posting another idea.", "Tunggu satu menit sebelum mengirim ide berikutnya."));
     await interaction.deferReply({ flags: message_flags.Ephemeral });
     const message = await channel.send({
       content: `${t(`**Suggestion from <@${user.id}>**`, `**Saran dari <@${user.id}>**`)}\n\n${idea}`,
       flags: message_flags.SuppressEmbeds,
+      allowedMentions: {parse: []}, nonce: interaction.id, enforceNonce: true,
       poll: create_poll(t("Should we try this suggestion?", "Apakah kita perlu mencoba saran ini?"),
         t(["Yes", "No", "Needs discussion"], ["Ya", "Tidak", "Perlu dibahas"]), 48)
     });
+    client.store.add_idea(guild.id,channel.id,message.id);
     client.store.increment_count?.(guild.id,"polls");
     return interaction.editReply(t(`Suggestion posted: ${message.url}`, `Saran dikirim: ${message.url}`));
   }

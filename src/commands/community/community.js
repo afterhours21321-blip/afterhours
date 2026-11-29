@@ -8,7 +8,8 @@ const { reply_private } = require("../../services/replies");
 const { create_themed_embed } = require("../../services/theme");
 const { get_translator } = require("../../services/i18n");
 
-module.exports = require("../../services/command_tools").extend_command({
+const { extend_command } = require("../../services/command_tools");
+const calendar = extend_command({
   data: new slash_command_builder()
     .setName("community")
     .setDescription("See server info or configure community features")
@@ -59,3 +60,5 @@ module.exports = require("../../services/command_tools").extend_command({
     return reply_private(interaction, t(`Suggestions will be posted in ${channel}.`, `Saran akan dikirim ke ${channel}.`));
   }
 }, require("../../features/community"));
+
+module.exports = extend_command(calendar, require("../../features/idea_board"));

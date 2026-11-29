@@ -48,6 +48,10 @@ async function manage_access(i, action, channel, room) {
     s = i.client.store;
   if (updating.has(channel.id))
     return reply_private(i, t("A room change is in progress.", "Perubahan kanal sedang berlangsung."));
+  const handoff = action === "transfer", ownership = handoff || action === "claim";
+  const next = handoff ? i.options.getUser("member", true) : i.user;
+  if (handoff && (room.owner_id !== i.user.id || next.id === i.user.id || next.bot || !channel.members.has(next.id) || s.get_owned_lounge(i.guild.id, next.id)))
+    return reply_private(i,t("Only the host can hand off to another listener who does not already host a room.", "Hanya pemilik dapat menyerahkan kanal kepada pendengar lain yang belum memiliki kanal."));
   if (action === "claim") {
     if (channel.members.has(room.owner_id) || s.get_owned_lounge(i.guild.id, i.user.id))
       return reply_private(
@@ -57,7 +61,7 @@ async function manage_access(i, action, channel, room) {
           "Tuan rumah harus tidak ada dan kamu tidak boleh memiliki lounge lain."
         )
       );
-  } else if (room.owner_id !== i.user.id && !i.memberPermissions?.has(P.ManageChannels)) {
+  } else if (room.owner_id !== i.user.id && !channel.permissionsFor(i.member)?.has(P.ManageChannels)) {
     return reply_private(
       i,
       t("Only the host or staff can change room access.", "Hanya tuan rumah atau staf yang bisa mengubah akses.")
@@ -68,13 +72,13 @@ async function manage_access(i, action, channel, room) {
   updating.add(channel.id);
   try {
     await i.deferReply(private_flags);
-    const edit_access = action !== "claim" || room.lock_state;
+    const edit_access = !ownership || room.lock_state;
     if (edit_access && !channel.permissionsFor(i.guild.members.me)?.has(P.ManageRoles)) {
       return reply_private(i, t("Afterhours needs Manage Roles in this lounge to change access.",
         "Afterhours perlu izin Kelola Peran di lounge ini untuk mengubah akses."));
     }
-    if (action === "claim" && (!channel.members.has(i.user.id) || channel.members.has(room.owner_id)
-      || !s.claim_lounge(channel.id, i.guild.id, room.owner_id, i.user.id))) {
+    if (ownership && (!channel.members.has(next.id) || channel.members.has(room.owner_id) !== handoff
+      || !s.claim_lounge(channel.id, i.guild.id, room.owner_id, next.id))) {
       return reply_private(i, t("Room ownership changed; try again.", "Kepemilikan kanal berubah; coba lagi."));
     }
     if (edit_access) {
@@ -85,11 +89,12 @@ async function manage_access(i, action, channel, room) {
         await channel.permissionOverwrites.set(plan.overwrites, `Afterhours lounge ${action}`);
       } catch (error) {
         if (locking && error.status >= 400 && error.status < 500) s.set_lounge_lock(channel.id, null);
-        if (action === "claim") s.claim_lounge(channel.id, i.guild.id, i.user.id, room.owner_id);
+        if (ownership) s.claim_lounge(channel.id, i.guild.id, next.id, room.owner_id);
         throw error;
       }
       if (!locking) s.set_lounge_lock(channel.id, null);
     }
+    if (handoff) return reply_private(i,t(`<@${next.id}> now hosts the lounge. Original room access restored.`, `<@${next.id}> kini memiliki lounge. Akses awal dipulihkan.`));
     if (action === "claim") {
       return reply_private(
         i,

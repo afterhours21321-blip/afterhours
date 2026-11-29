@@ -119,7 +119,7 @@ function fixture(ctx) {
   };
 }
 
-test("ready publishes the requested listening presence and the actual 45-command payload", async ctx => {
+test("ready publishes the listening presence and the entire live command payload", async ctx => {
   const f = fixture(ctx),
     registered = [],
     presences = [];
@@ -134,7 +134,7 @@ test("ready publishes the requested listening presence and the actual 45-command
     isReady: () => false
   });
   assert.deepEqual(presences, [{ status: "online", activities: [{ type: ActivityType.Listening, name: "afterhours" }] }]);
-  assert.equal(registered.length, 45);
+  assert.deepEqual(registered.map(command => command.name).sort(), [...f.client.commands.keys()].sort());
   assert.ok(registered.find(c => c.name === "social").options.some(o => o.name === "confession"));
 });
 
@@ -149,6 +149,27 @@ test("server dates reject DST gaps/folds, and quiet hours span midnight in local
   assert.equal(is_quiet(settings, Date.parse("2026-04-03T12:00Z")), false);
   assert.equal(birthday_day("02-29"), true);
   assert.equal(birthday_day("02-30"), false);
+});
+
+test("event edits preserve attendees; cancellations invalidate old buttons and suppress reminders and awards", async ctx => {
+  const f=fixture(ctx), now=Date.now();
+  f.store.add_event('e','guild','room','Before','Details',now+60000);
+  f.store.publish_event('e','post');
+  f.store.rsvp('e','member',true);
+  const message = {id:'post',edit:async v=>{message.view=v;}};
+  f.channel.messages={fetch:async()=>message};
+  await f.run('community','member',{sub:'event_edit',id:'e',title:'Denied'});
+  assert.equal(f.store.event('guild','e').title,'Before');
+  await f.run('community','staff',{sub:'event_edit',id:'e',title:'After'},f.manage);
+  assert.equal(message.view.embeds[0].data.title,'After');
+  assert.equal(f.store.rsvp_count('e'),1);
+  await f.run('community','staff',{sub:'event_cancel',id:'e'},f.manage);
+  assert.deepEqual(message.view.components,[]);
+  assert.deepEqual(f.store.upcoming('guild',now),[]);
+  assert.deepEqual(f.store.due_events('guild',now),[]);
+  assert.deepEqual(f.store.badges('guild','member',now+60001),[]);
+  await f.click('rsvp:e:yes','late',{message});
+  assert.equal(f.store.rsvp_count('e'),1);
 });
 
 test("events require staff, RSVP toggles are durable and lists respect channel visibility", async ctx => {
@@ -264,7 +285,8 @@ test("confessions require moderation, preserve anonymity, rate-limit submitters 
   assert.equal(f.sent.length, 0);
   const [pending] = f.store.review_queue("guild", "room");
   assert.doesNotMatch(JSON.stringify(pending), /writer/);
-  const approve = { sub: "confession_review", action: "approve", id: note.id };
+  assert.notEqual(pending.id, note.id);
+  const approve = { sub: "confession_review", action: "approve", id: pending.id };
   await f.run("social", "writer", approve);
   assert.equal(f.sent.length, 0);
   await f.run("social", "moderator", approve, f.manage);

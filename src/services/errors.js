@@ -3,6 +3,8 @@ const connection_codes = new Set([
   "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN"
 ]);
 
+class ConfigurationError extends Error {}
+
 function get_error_code(error) {
   return error?.code ?? error?.cause?.code;
 }
@@ -12,13 +14,12 @@ function is_connection_error(error) {
 }
 
 function log_error(label, error) {
-  const name = error?.name ?? "Error";
-  const code = get_error_code(error);
-  const message = String(error?.message ?? "Unexpected error").split(/\r?\n/, 1)[0]
-    .replace(/https?:\/\/[^\s]+/gi, "[url hidden]")
-    .replace(/(?:interactions|webhooks)\/\d+\/[^\s/?]+/gi, "[callback hidden]")
-    .slice(0, 240);
-  console.warn(`${label}: ${name}${code !== undefined ? ` [${code}]` : ""} ${message}`);
+  const code = String(get_error_code(error) ?? "");
+  const type = ["TypeError","RangeError","AbortError","TimeoutError","SyntaxError"].includes(error?.name) ? error.name : "Error";
+  console.warn(JSON.stringify({ level: "warn", operation: label, type,
+    ...(error instanceof ConfigurationError && { message: error.message }),
+    ...(/^(?:[A-Z][A-Z0-9_]{1,48}|\d{1,8})$/.test(code) && { code }),
+    ...(Number.isInteger(error?.status) && { status: error.status }) }));
 }
 
-module.exports = { get_error_code, is_connection_error, log_error };
+module.exports = { get_error_code, is_connection_error, log_error, ConfigurationError };

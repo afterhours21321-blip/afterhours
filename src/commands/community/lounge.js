@@ -16,6 +16,8 @@ module.exports = {
     .addSubcommand(command => command.setName("diagnose").setDescription("Check the live hub, permissions and last room creation error"))
     .addSubcommand(command => command.setName("stats").setDescription("See session duration, arrivals, peak listeners and activity"))
     .addSubcommand(command => command.setName("claim").setDescription("Take over your current lounge after its host leaves"))
+    .addSubcommand(command => command.setName("transfer").setDescription("Hand your current lounge to another listener and restore its normal access")
+      .addUserOption(o => o.setName("member").setDescription("New host in this lounge").setRequired(true)))
     .addSubcommand(command => command.setName("lock").setDescription("Lock your temporary voice lounge"))
     .addSubcommand(command => command.setName("unlock").setDescription("Restore the room's original voice access"))
     .addSubcommand(command => command.setName("rename").setDescription("Rename the lounge you're hosting")
@@ -64,8 +66,8 @@ module.exports = {
     }
 
     if (action === "room" || action === "stats") return interaction.reply({ ...create_lounge_view(interaction, room, channel), flags: message_flags.Ephemeral });
-    if (["claim", "lock", "unlock"].includes(action)) return manage_access(interaction, action, channel, room);
-    if (room.owner_id !== user.id && !interaction.memberPermissions?.has(permissions.ManageChannels)) {
+    if (["claim", "transfer", "lock", "unlock"].includes(action)) return manage_access(interaction, action, channel, room);
+    if (room.owner_id !== user.id && !channel.permissionsFor(interaction.member)?.has(permissions.ManageChannels)) {
       return reply_private(interaction, t("Only the lounge host or staff can change this room.", "Hanya tuan rumah lounge atau staf yang dapat mengubah kanal ini."));
     }
 

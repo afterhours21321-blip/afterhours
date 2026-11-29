@@ -37,9 +37,13 @@ function load_commands(client) {
 
     for (const file of files) {
       const command = require(join(folder_path, file));
-      if (command.data && command.execute) {
-        client.commands.set(command.data.name, command);
+      const schema = command.data?.toJSON?.();
+      if (!schema?.name || typeof command.execute !== "function" || client.commands.has(schema.name)) {
+        throw new Error(`Invalid or duplicate command in ${folder.name}/${file}`);
       }
+      const names = (schema.options ?? []).map(option => option.name);
+      if (names.length > 25 || new Set(names).size !== names.length) throw new Error(`Invalid options on /${schema.name}`);
+      client.commands.set(schema.name, { ...command, category: folder.name });
     }
   }
   for (const [name, path] of Object.entries(shortcuts)) {

@@ -6,7 +6,7 @@ const { get_translator } = require("./i18n");
 const { create_themed_embed } = require("./theme");
 const { get_error_code, log_error } = require("./errors");
 const { notify_event } = require("./event_notifier");
-const { hub_for, missing_permissions, resolve_resource, voice_occupants } = require("./guild_resources");
+const { hub_for, missing_permissions, resolve_resource } = require("./guild_resources");
 
 const active_joins = new Set();
 const pending_cleanups = new Set();
@@ -32,14 +32,14 @@ function can_use_hub(guild, hub) {
 }
 
 function has_listeners(channel) {
-  return voice_occupants(channel) > 0;
+  return channel.members.size > 0 || [...(channel.guild?.voiceStates?.cache?.values() ?? [])].some(state => state.channelId === channel.id);
 }
 
 async function cleanup_empty_lounge(guild, channel_id) {
   const { client } = guild;
   const room = client.store.get_lounge(channel_id);
   const channel = guild.channels.cache.get(channel_id);
-  if (!room || room.guild_id !== guild.id || channel?.type !== channel_type.GuildVoice || !channel.deletable || has_listeners(channel)
+  if (guild.available === false || !room || room.guild_id !== guild.id || channel?.type !== channel_type.GuildVoice || !channel.deletable || has_listeners(channel)
     || active_joins.has(`${guild.id}:${room.owner_id}`)) return false;
 
   if (deleting_rooms.has(channel_id)) return false;
@@ -62,6 +62,7 @@ function schedule_lounge_cleanup(guild, channel_id) {
 
   pending_cleanups.add(channel_id);
   setTimeout(() => {
+    if (guild.client.runtime?.stopping) return pending_cleanups.delete(channel_id);
     void cleanup_empty_lounge(guild, channel_id).catch(error => log_error("could not clean up a temporary lounge", error))
       .finally(() => pending_cleanups.delete(channel_id));
   }, cleanup_delay_ms).unref();
@@ -142,7 +143,7 @@ async function enter_lounge_hub(state, hub) {
       try {
         store.add_lounge(channel.id, guild.id, member.id);
       } catch (error) {
-        await channel.delete("Afterhours could not save temporary lounge")
+        if (!has_listeners(channel)) await channel.delete("Afterhours could not save temporary lounge")
           .catch(cleanup_error => log_error("could not clean up unsaved lounge", cleanup_error));
         throw error;
       }

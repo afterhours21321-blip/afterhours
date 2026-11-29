@@ -15,6 +15,7 @@ const { log_error } = require("../services/errors");
 const { trivia, dilemmas } = require("./game_deck");
 
 const actions = {
+  daily: ["Crack your private daily combination and earn weekly quest XP", text("guess", "Three different digits from 1–6", { min: 3, max: 3 })],
   trivia: [
     "Race the room to the correct answer for a trivia point",
     text("category", "Question deck", { choices: Object.keys(trivia) })
@@ -123,6 +124,7 @@ function arm(game) {
   }, turn_ms).unref();
 }
 async function execute(i, action) {
+  if (action === "daily") return require("./challenge").show_challenge(i, i.options.getString("guess"));
   const t = get_translator(i),
     g = i.guildId;
   if (action === "would_you_rather")

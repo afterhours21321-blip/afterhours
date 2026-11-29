@@ -6,6 +6,7 @@ const { log_error, get_error_code } = require("./errors");
 const { sync_order } = require("./orders");
 const { checkout_window_ms } = require("./midtrans");
 const { announce_release } = require("./releases");
+const { deliver_reminders } = require("./reminders");
 
 async function announce(guild, now) {
   const { store } = guild.client,
@@ -14,6 +15,8 @@ async function announce(guild, now) {
   if (is_quiet(settings, now)) return;
   const t = get_translator(guild);
   for (const event of store.due_events(g, now)) {
+    const current = store.event(g, event.id);
+    if (!current || current.cancelled || current.starts !== event.starts) continue;
     const ch = guild.channels.cache.get(event.channel);
     if (!ch?.isSendable()) continue;
     const embed = create_themed_embed(guild.client, t("Calendar", "Kalender"), "mint")
@@ -22,8 +25,8 @@ async function announce(guild, now) {
         `[${clean(event.title)}](https://discord.com/channels/${g}/${event.channel}/${event.message})  ·  ${stamp(event.starts)}`
       );
     try {
-      await ch.send({ embeds: [embed], allowedMentions: { parse: [] } });
-      store.mark_reminded(event.id);
+      await ch.send({ embeds: [embed], allowedMentions: { parse: [] }, nonce: event.id, enforceNonce: true });
+      store.mark_reminded(event.id, event.starts);
     } catch (error) {
       log_error("event reminder", error);
     }
@@ -59,6 +62,8 @@ function start_scheduler(client) {
       const now = Date.now();
       client.store.prune_ephemeral(now);
       client.store.purge_transcripts(now);
+      client.store.purge_cases(now);
+      client.store.prune_reminders(now);
       for (const guild of client.guilds.cache.values()) if (guild.available) {
         try {
           if (now >= (retry_release.get(guild.id) ?? 0)) await announce_release(guild, now);
@@ -67,6 +72,7 @@ function start_scheduler(client) {
           log_error("release announcement", error);
         }
         try { await announce(guild, now); } catch (error) { log_error("guild calendar", error); }
+        try { await deliver_reminders(guild, now); } catch (error) { log_error("personal reminder schedule", error); }
       }
       if (client.payments)
         for (const order of client.store.stale_reservations(
@@ -86,7 +92,8 @@ function start_scheduler(client) {
       busy = false;
     }
   }
-  void tick();
-  return setInterval(tick, 60000).unref();
+  const scheduled = () => client.runtime ? client.runtime.run(tick) : tick();
+  void scheduled();
+  return setInterval(scheduled, 60000).unref();
 }
 module.exports = { announce, start_scheduler };

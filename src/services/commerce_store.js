@@ -14,16 +14,20 @@ function create_commerce_store(db) {
 
   return {
     inventory: g => stmt("SELECT * FROM inventory_summary WHERE guild_id=? ORDER BY product_id").all(g),
+    catalog_page: (g,page) => stmt("SELECT * FROM inventory_summary WHERE guild_id=? AND active=1 ORDER BY product_id LIMIT 10 OFFSET ?").all(g,(page-1)*10),
     stock_limit(g, id, limit) {
-      const item = inventory_item(g, id);
-      if (!item || (limit !== null && limit < item.sales + item.reserved)) return false;
-      stmt("UPDATE store_products SET stock_limit=? WHERE guild_id=? AND product_id=?").run(limit, g, id);
-      return true;
+      if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0)) return false;
+      return transaction(() => {
+        const item = inventory_item(g, id);
+        if (!item || (limit !== null && limit < item.sales + item.reserved)) return false;
+        stmt("UPDATE store_products SET stock_limit=? WHERE guild_id=? AND product_id=?").run(limit, g, id);
+        return true;
+      });
     },
     reserve_order(order) {
       return transaction(() => {
         const item = inventory_item(order.guild_id, order.product_id);
-        if (item?.stock_limit != null && item.sales + item.reserved >= item.stock_limit) return false;
+        if (!item?.active || item.amount !== order.amount || (item.stock_limit != null && item.sales + item.reserved >= item.stock_limit)) return false;
         stmt(`INSERT INTO store_orders(order_id,guild_id,discord_id,product_id,amount,payment_method,status,created_at)
           VALUES(?,?,?,?,?,?,'pending',?)`).run(
           order.order_id,
@@ -40,7 +44,7 @@ function create_commerce_store(db) {
     stale_reservations: (g, before, now) =>
       stmt(`UPDATE store_orders SET stock_checked_at=? WHERE order_id IN (
       SELECT o.order_id FROM store_orders o JOIN store_products p USING(guild_id,product_id)
-      WHERE o.guild_id=? AND p.stock_limit IS NOT NULL AND o.status='pending' AND o.created_at<? AND COALESCE(o.stock_checked_at,0)<?
+      WHERE o.guild_id=? AND (p.stock_limit IS NOT NULL OR o.checkout_url IS NULL) AND o.status='pending' AND o.created_at<? AND COALESCE(o.stock_checked_at,0)<?
       ORDER BY COALESCE(o.stock_checked_at,0),o.created_at LIMIT 5) RETURNING *`).all(now, g, before, now - 300000),
     deliver_order: (g, id, delivery, now = Date.now()) =>
       stmt(`UPDATE store_orders AS target SET delivery=?,delivered_at=?

@@ -18,6 +18,12 @@ const actions = {
   ]
 };
 const snowflake_before = time => ((BigInt(time + 1) - 1420070400000n) << 22n).toString();
+function export_access(i, ticket, policy) {
+  const member = i.guild.members?.cache?.get(i.user.id) ?? i.member;
+  const permissions = i.channel.permissionsFor ? i.channel.permissionsFor(member) : i.memberPermissions;
+  if (!permissions?.has([P.ViewChannel,P.ReadMessageHistory])) return false;
+  return permissions.has(P.ManageGuild) || (policy.transcript_access === "staff" && member?.roles?.cache?.has(ticket.staff_role_id));
+}
 async function transcript(channel, ticket) {
   let before = snowflake_before(ticket.closed_at),
     bytes = 0,
@@ -91,8 +97,7 @@ async function execute(i, action) {
   if (action === "transcript") {
     const settings = s.get_settings(g);
     if (
-      !i.memberPermissions?.has([P.ViewChannel, P.ReadMessageHistory]) ||
-      (settings.transcript_access === "managers" && !staff(i))
+      !export_access(i,ticket,settings)
     )
       return reply_private(
         i,
@@ -115,17 +120,15 @@ async function execute(i, action) {
       );
     await i.deferReply(private_flags);
     let file = s.transcript(g, i.channelId, Date.now());
-    if (!file) {
-      file = await transcript(i.channel, ticket);
-      const policy = s.get_settings(g),
-        expires = ticket.closed_at + policy.transcript_days * 86400000;
-      if (expires <= Date.now() || (policy.transcript_access === "managers" && !staff(i)))
+    const cached = Boolean(file);
+    if (!cached) file = await transcript(i.channel, ticket);
+    const policy = s.get_settings(g), expires = ticket.closed_at + policy.transcript_days * 86400000;
+    if (!policy.transcript_days || expires <= Date.now() || !export_access(i,ticket,policy))
         return reply_private(
           i,
           t("The export policy changed or the transcript expired.", "Kebijakan ekspor berubah atau transkrip kedaluwarsa.")
         );
-      s.save_transcript(g, i.channelId, expires, file);
-    }
+    if (!cached) s.save_transcript(g, i.channelId, expires, file);
     return i.editReply({ files: [{ attachment: Buffer.from(file), name: `ticket-${ticket.channel_id}.txt` }] });
   }
   if (ticket.closed_at != null) return reply_private(i, t("This ticket is archived.", "Tiket ini sudah diarsipkan."));

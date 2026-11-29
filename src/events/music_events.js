@@ -33,6 +33,12 @@ function register_music_events(distube) {
   });
 
   distube.on(music_events.PLAY_SONG, queue => {
+    if (queue.previousSongs.length > 100) queue.previousSongs.splice(0, queue.previousSongs.length - 100);
+    const song = queue.songs[0];
+    if (song?.source === "youtube" && song.user?.id) {
+      try { distube.client?.store?.track_started(queue.id,song.user.id,song.id,song.name); }
+      catch (error) { log_error("music history", error); }
+    }
     for (const plugin of distube.plugins ?? []) plugin.source?.release_guild?.(queue.id, queue.songs[0]);
     return refresh_music_panel(queue);
   });

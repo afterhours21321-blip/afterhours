@@ -1,10 +1,11 @@
 const { add_columns, queries } = require("./sql");
+const { post_records } = require("./release_store");
 
 const defaults = {
   language: "en", banner_url: null, lounge_hub_id: null, ticket_category_id: null, ticket_staff_role_id: null,
   prefix: "S!", timezone: "UTC", quiet_start: null, quiet_end: null, announcements_id: null, confessions_id: null,
   ai_member_seconds: 10, ai_global_seconds: 0, rep_board: 1, transcript_days: 30, transcript_access: "staff",
-  lounge_disabled: 0, tickets_disabled: 0, updates_channel_id: null, updates_disabled: 0
+  lounge_disabled: 0, tickets_disabled: 0, updates_channel_id: null, updates_disabled: 0, dj_role_id: null, chat_xp: 1, level_notices: 1
 };
 
 function create_feature_store(database) {
@@ -81,8 +82,6 @@ function create_feature_store(database) {
   add_columns(database, "store_products", { stock_limit: "INTEGER" });
   add_columns(database, "store_orders", { delivered_at: "INTEGER", delivery: "TEXT", stock_checked_at: "INTEGER" });
   const { stmt } = queries(database);
-  database.exec(`CREATE TABLE IF NOT EXISTS guild_posts (guild TEXT NOT NULL, kind TEXT NOT NULL, channel TEXT NOT NULL,
-    message TEXT NOT NULL, PRIMARY KEY(guild,kind)) STRICT;`);
 
   const statements = {
     settings: database.prepare("SELECT * FROM guild_settings WHERE guild_id = ?"),
@@ -111,7 +110,7 @@ function create_feature_store(database) {
     orders: database.prepare("SELECT * FROM store_orders WHERE guild_id = ? AND discord_id = ? ORDER BY created_at DESC LIMIT 10"),
     pending_checkout: database.prepare(`
       SELECT * FROM store_orders WHERE guild_id = ? AND discord_id = ? AND product_id = ? AND payment_method = ? AND status = 'pending'
-      AND created_at > ? AND checkout_url IS NOT NULL ORDER BY created_at DESC LIMIT 1
+       AND created_at > ? ORDER BY created_at DESC LIMIT 1
     `),
     add_order: database.prepare(`
       INSERT INTO store_orders (order_id, guild_id, discord_id, product_id, amount, payment_method, status, created_at)
@@ -146,9 +145,7 @@ function create_feature_store(database) {
 
   return {
     get_settings, set_settings,
-    get_post: (g, kind) => stmt("SELECT channel,message FROM guild_posts WHERE guild=? AND kind=?").get(g, kind),
-    save_post: (g, kind, ch, msg) => stmt(`INSERT INTO guild_posts VALUES(?,?,?,?) ON CONFLICT(guild,kind)
-      DO UPDATE SET channel=excluded.channel,message=excluded.message`).run(g, kind, ch, msg),
+    ...post_records(database),
     get_ai_chat_channel: guild_id => guild_id ? statements.ai_chat_channel.get(guild_id)?.channel_id ?? null : null,
     set_ai_chat_channel: (guild_id, channel_id) => channel_id ? statements.set_ai_chat_channel.run(guild_id, channel_id)
       : stmt("DELETE FROM ai_chat_channels WHERE guild_id=?").run(guild_id),
@@ -162,7 +159,9 @@ function create_feature_store(database) {
     set_lounge_lock: (id, state) => stmt("UPDATE lounge_rooms SET lock_state=? WHERE channel_id=?").run(state, id),
     remove_lounge: (channel_id, guild_id) => statements.remove_lounge.run(channel_id, guild_id),
     get_ticket: channel_id => statements.ticket.get(channel_id),
+    is_ticket_staff_role: (g, role) => Boolean(stmt("SELECT 1 FROM tickets WHERE guild_id=? AND staff_role_id=? LIMIT 1").get(g,role)),
     get_open_ticket: (guild_id, opener_id) => statements.open_ticket.get(guild_id, opener_id),
+    last_closed_ticket: (g,u) => stmt("SELECT channel_id FROM tickets WHERE guild_id=? AND opener_id=? AND closed_at IS NOT NULL ORDER BY closed_at DESC, channel_id DESC LIMIT 1").get(g,u),
     add_ticket: (channel_id, guild_id, opener_id, staff_role_id, now = Date.now()) =>
       statements.add_ticket.run(channel_id, guild_id, opener_id, staff_role_id, now),
     close_ticket: (channel_id, guild_id, now = Date.now()) => statements.close_ticket.run(now, channel_id, guild_id),

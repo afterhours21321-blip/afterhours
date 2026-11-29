@@ -89,10 +89,18 @@ test("the last unit is reserved before contacting Midtrans; verified payments, s
   );
   s.update_order_status(order, "refunded", "tx");
   client.payments.gateway.create_checkout = async () => {
-    throw Error("offline");
+    throw Object.assign(Error("rejected"),{status:422});
   };
-  await assert.rejects(open_checkout(client, "g", "bob", product), /offline/);
+  await assert.rejects(open_checkout(client, "g", "bob", product), /rejected/);
   assert.equal(s.inventory("g")[0].reserved, 0);
+  const at = Date.now() + 11000;
+  let attempts = 0;
+  client.payments.gateway.create_checkout = async () => { attempts++; throw Error("connection lost"); };
+  const uncertain = await open_checkout(client,"g","bob",product,"all",at);
+  assert.equal(uncertain.unconfirmed,true);
+  assert.equal(s.inventory("g")[0].reserved,1);
+  assert.equal((await open_checkout(client,"g","bob",product,"all",at+15000)).order.order_id,uncertain.order.order_id);
+  assert.equal(attempts,1);
 });
 
 test("ticket owners cannot export; claims are exclusive and manager-only transcript retention is enforced", async ctx => {
@@ -214,6 +222,10 @@ test("a lounge guest cannot claim while the host is present or while they own an
   s.remove_lounge("other", "g");
   await claim();
   assert.equal(s.get_lounge(ch.id).owner_id, "guest");
+  ch.members.add("listener");
+  i.options = { getUser: () => ({id:"listener",bot:false}) };
+  await manage_access(i,"transfer",ch,s.get_lounge(ch.id));
+  assert.equal(s.get_lounge(ch.id).owner_id,"listener");
 });
 
 test("personal playlists queue only their owner's tracks, in order, and respect existing voice sessions", async ctx => {

@@ -6,6 +6,12 @@ const { create_feature_store } = require("./feature_store");
 const { create_community_store } = require("./community_store");
 const { create_personal_store } = require("./personal_store");
 const { create_commerce_store } = require("./commerce_store");
+const { migrate } = require("./migrations");
+const { create_challenge_store } = require("./daily_challenge");
+const { create_history_store } = require("./listening_history");
+const { create_reminder_store } = require("./reminders");
+const { create_moderation_store } = require("./moderation_store");
+const { queries } = require("./sql");
 
 const reputation_cooldown_ms = 24 * 60 * 60 * 1000;
 
@@ -13,10 +19,17 @@ function create_store(database_path) {
   if (database_path !== ":memory:") mkdir_sync(dirname(database_path), { recursive: true });
 
   const database = new database_sync(database_path);
-  database.exec(`
-    PRAGMA busy_timeout = 5000;
-    PRAGMA journal_mode = WAL;
+  try {
+    database.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+    return queries(database).transaction(() => initialize_store(database));
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
 
+function initialize_store(database) {
+  database.exec(`
     CREATE TABLE IF NOT EXISTS member_stats (
       guild_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
@@ -188,7 +201,11 @@ function create_store(database_path) {
     database.close();
   }
 
-  return {
+  const stores = {
+    ...create_challenge_store(database),
+    ...create_history_store(database),
+    ...create_reminder_store(database),
+    ...create_moderation_store(database),
     ...create_feature_store(database),
     ...create_community_store(database), ...create_personal_store(database), ...create_commerce_store(database),
     award_xp,
@@ -203,6 +220,8 @@ function create_store(database_path) {
     set_self_roles,
     close
   };
+  migrate(database);
+  return stores;
 }
 
 module.exports = { create_store };

@@ -202,7 +202,7 @@ test("the panel is edited in place, shows the station, and closes when stopped",
   const initial = panel_updates[0].payload;
   assert.equal(initial.embeds[0].toJSON().footer.text, "Night Shift Radio · Midnight Jazz");
   assert.equal(initial.components[0].toJSON().components.find(button => button.custom_id === "music_skip").disabled, true);
-  assert.deepEqual(initial.components[1].toJSON().components.map(button => button.label), ["Queue", "Refresh"]);
+  assert.deepEqual(initial.components[1].toJSON().components.map(button => button.label), ["Queue", "Shuffle", "Repeat: Off", "Refresh"]);
 
   await play_track(source, "Second Track");
   await run_music_action(source, "pause");
@@ -301,4 +301,55 @@ test("voice playback stops when the last human leaves", async () => {
 
   assert.equal(queue.stopped, true);
   assert.deepEqual(leaves, [source.guild.id]);
+});
+
+test("queue pages recheck session identity and DJ controls do not block requests or party views", async () => {
+  const {source,queue,member} = create_music_fixture();
+  source.client.store = {get_settings:() => ({dj_role_id:"dj"})};
+  member.roles = {cache:new Map()};
+  for (let n=0;n<11;n++) await play_track(source,`Track ${n}`);
+  const page = await run_music_action(source,"queue");
+  const [,token] = page.components[0].toJSON().components[1].custom_id.split(":");
+  assert.match((await run_music_action(source,"queue_page",{token,page:2})).embeds[0].data.description,/Track 10/);
+  assert.match(await run_music_action(source,"queue_page",{token:"old",page:2}),/ended/);
+  assert.match(await run_music_action(source,"queue_edit",{position:2,to:1}),/DJ role/);
+  assert.match((await run_music_action(source,"party")).embeds[0].data.fields[0].value,/listener/);
+  member.roles.cache.set("dj",true);
+  await run_music_action(source,"queue_edit",{position:2,to:1});
+  assert.deepEqual(queue.songs.slice(0,3).map(s=>s.name),["Track 0","Track 2","Track 1"]);
+  await run_music_action(source,"queue_edit",{position:1});
+  assert.equal(queue.songs[1].name,"Track 1");
+  await run_music_action(source,"queue_edit",{position:0});
+  assert.equal(queue.songs[0].name,"Track 0");
+  await run_music_action(source,"cycle_loop");
+  assert.equal(queue.repeatMode,1);
+});
+
+test("stopping a request during the final voice join also stops its late-created queue", async () => {
+  const { source,queue } = create_music_fixture(), dt = source.client.distube;
+  const play = dt.play;
+  let start, finish;
+  const entered = new Promise(resolve=>{start=resolve;});
+  dt.play = async (...args) => {
+    start();
+    await new Promise(resolve=>{finish=resolve;});
+    await play(...args);
+  };
+  const request = play_track(source,"Late track");
+  await entered;
+  assert.match(await run_music_action(source,"stop"),/Stopped pending/);
+  finish();
+  assert.match(await request,/stopped/);
+  assert.equal(queue.stopped,true);
+  assert.equal(dt.getQueue(),null);
+});
+
+test("a burst of connection events does not enqueue one Discord edit per transition", async () => {
+  const {source,queue,panel_updates} = create_music_fixture();
+  await play_track(source,"Track");
+  await flush_tasks();
+  const before = panel_updates.length;
+  for (let n=0;n<40;n++) queue.voice.connection.emit("stateChange",{status:"connecting"},{status:"ready"});
+  await flush_tasks();
+  assert.equal(panel_updates.length-before,1);
 });

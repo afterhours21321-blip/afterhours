@@ -76,8 +76,9 @@ function stamp(time, style = "R") {
 }
 function page_of(rows, requested, size = 10) {
   const pages = Math.max(1, Math.ceil(rows.length / size));
-  const current = Math.min(requested || 1, pages);
-  return { rows: rows.slice((current - 1) * size, current * size), footer: `${current} / ${pages}` };
+  const current = Math.max(1, Math.min(Number.isSafeInteger(requested) ? requested : 1, pages));
+  const offset = (current - 1) * size;
+  return { rows: rows.slice(offset, offset + size), offset, current, pages, footer: `${current} / ${pages}` };
 }
 module.exports = {
   text,

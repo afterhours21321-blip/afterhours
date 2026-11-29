@@ -32,6 +32,10 @@ function create_community_store(db) {
   const week = 7 * 86400000;
   return {
     take_cooldown,
+    add_idea: (g,ch,message,now = Date.now()) => stmt("INSERT OR IGNORE INTO ideas(guild,channel,message,created) VALUES(?,?,?,?)").run(g,ch,message,now),
+    list_ideas: (g,ch,page) => stmt("SELECT message,status,created FROM ideas WHERE guild=? AND channel=? ORDER BY created DESC,message DESC LIMIT 8 OFFSET ?").all(g,ch,(page-1)*8),
+    review_idea: (g,ch,message,next) => stmt(`UPDATE ideas SET status=? WHERE guild=? AND channel=? AND message=?
+      AND ((status='open' AND ? IN ('accepted','declined')) OR (status='accepted' AND ?='implemented'))`).run(next,g,ch,message,next,next).changes,
     increment_count: (g, k) =>
       stmt("INSERT INTO community_counts VALUES(?,?,1) ON CONFLICT(guild,kind) DO UPDATE SET total=total+1").run(g, k),
     milestones(g) {
@@ -59,12 +63,16 @@ function create_community_store(db) {
     discard_event: id => stmt("DELETE FROM events WHERE id=? AND message IS NULL").run(id),
     event: (g, id) => stmt("SELECT * FROM events WHERE guild=? AND id=?").get(g, id),
     upcoming: (g, now) =>
-      stmt("SELECT * FROM events WHERE guild=? AND starts>? AND message IS NOT NULL ORDER BY starts,id").all(g, now),
+      stmt("SELECT * FROM events WHERE guild=? AND starts>? AND message IS NOT NULL AND cancelled=0 ORDER BY starts,id").all(g, now),
     due_events: (g, now) =>
       stmt(
-        "SELECT * FROM events WHERE guild=? AND starts>? AND starts<=? AND message IS NOT NULL AND reminded=0 ORDER BY starts LIMIT 25"
+        "SELECT * FROM events WHERE guild=? AND starts>? AND starts<=? AND message IS NOT NULL AND reminded=0 AND cancelled=0 ORDER BY starts LIMIT 25"
       ).all(g, now, now + 1800000),
-    mark_reminded: id => stmt("UPDATE events SET reminded=1 WHERE id=?").run(id),
+    mark_reminded: (id, starts) => stmt("UPDATE events SET reminded=1 WHERE id=? AND starts=? AND cancelled=0").run(id, starts),
+    edit_event: (g, ch, id, title, description, starts, now) => stmt(`UPDATE events SET title=?,description=?,
+      reminded=CASE WHEN starts=? THEN reminded ELSE 0 END,starts=? WHERE guild=? AND channel=? AND id=? AND starts>? AND cancelled=0 AND message IS NOT NULL`)
+      .run(title, description, starts, starts, g, ch, id, now).changes,
+    cancel_event: (g, ch, id, now) => stmt("UPDATE events SET cancelled=1 WHERE guild=? AND channel=? AND id=? AND starts>? AND cancelled=0 AND message IS NOT NULL").run(g, ch, id, now).changes,
     rsvp(id, user, going) {
       return going
         ? stmt("INSERT OR IGNORE INTO rsvps VALUES(?,?)").run(id, user).changes
@@ -108,16 +116,17 @@ function create_community_store(db) {
       if (stmt("SELECT 1 FROM member_stats WHERE guild_id=? AND user_id=? AND reputation>=5").get(g, u))
         rows.unshift("Community contributor");
       if (
-        stmt("SELECT 1 FROM rsvps JOIN events ON events.id=rsvps.event WHERE guild=? AND user=? AND starts<=? LIMIT 1").get(
+        stmt("SELECT 1 FROM rsvps JOIN events ON events.id=rsvps.event WHERE guild=? AND user=? AND starts<=? AND cancelled=0 LIMIT 1").get(
           g,
           u,
-          now
+           now
         )
       )
         rows.unshift("Event participant");
       const leader = stmt("SELECT user FROM trivia_scores WHERE guild=? ORDER BY points DESC,user LIMIT 1").get(g);
       if (leader?.user === u) rows.unshift("Trivia champion");
-      return rows;
+      if (stmt("SELECT 1 FROM challenge_cards WHERE guild=? AND user=? AND wins>=7").get(g, u)) rows.unshift("Puzzle regular");
+      return [...new Set(rows)];
     },
     score_trivia: (g, u) =>
       stmt(

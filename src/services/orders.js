@@ -45,7 +45,7 @@ async function sync_order(client, order, require_status = false, expire_missing 
 async function open_checkout(client, guild_id, discord_id, product, payment_method = "all", now = Date.now()) {
   const store = client.store;
   const existing = store.get_pending_checkout(guild_id, discord_id, product.product_id, payment_method, now - checkout_window_ms);
-  if (existing) return { order: existing };
+  if (existing) return { order: existing, ...(!existing.checkout_url && { unconfirmed: true }) };
   const [latest] = store.list_orders(guild_id, discord_id);
   if (latest && now - latest.created_at < 10_000) return { retry: true };
 
@@ -57,8 +57,11 @@ async function open_checkout(client, guild_id, discord_id, product, payment_meth
   let url;
   try { url = await client.payments.gateway.create_checkout(order, product); }
   catch (error) {
-    store.update_order_status(order,"failed",null);
-    throw error;
+    if ([400,401,403,422].includes(error.status)) {
+      store.update_order_status(order,"failed",null);
+      throw error;
+    }
+    return { order: store.get_order(order.order_id), unconfirmed: true };
   }
   store.set_checkout_url(order.order_id, url);
   return { order: store.get_order(order.order_id) };

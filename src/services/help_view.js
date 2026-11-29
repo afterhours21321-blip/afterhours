@@ -1,10 +1,12 @@
 const { ActionRowBuilder: action_row_builder, StringSelectMenuBuilder: select_menu_builder } = require("discord.js");
 const { create_themed_embed } = require("./theme");
 const { get_translator } = require("./i18n");
+const { directory_view } = require("./command_directory");
 
 const help_menu_id = "afterhours_help";
 function create_topics(t) {
   return {
+    directory: { label: t("Command directory", "Direktori perintah"), title: t("Browse every action", "Lihat semua tindakan"), emoji: "📖" },
     start: {
       label: t("Start here", "Mulai di sini"), emoji: "🌙", tone: "violet", title: t("Stay a little longer", "Santai lebih lama"),
       description: t("Welcome to the night shift. Pick a desk below, or start with one of these.","Selamat datang di Afterhours. Pilih bagian di bawah atau mulai dari sini."),
@@ -79,6 +81,7 @@ function get_help_topic_choices() {
 }
 
 function create_help_view(client, topic_key = "start", guild_id) {
+  if (topic_key === "directory") return directory_view(client, guild_id);
   const t = get_translator({ client, guildId: guild_id });
   const topics = create_topics(t);
   const ai_channel_id = client.store?.get_ai_chat_channel?.(guild_id);
@@ -92,7 +95,7 @@ function create_help_view(client, topic_key = "start", guild_id) {
   }
   const selected = Object.hasOwn(topics, topic_key) ? topic_key : "start";
   const topic = topics[selected];
-  const groups = { music:["music"],community:["onboarding"],calendar:["community"],desk:["lounge","ticket"],ai:["afterhours"],social:["profile","social","leaderboard"],lounge:["fun"],store:["store","settings"] };
+  const groups = { music:["music"],community:["onboarding","moderation"],calendar:["community","reminder"],desk:["lounge","ticket"],ai:["afterhours"],social:["profile","social","leaderboard"],lounge:["fun"],store:["store","settings"] };
   for (const group of groups[selected] ?? []) {
     const options = client.commands?.get(group)?.data.toJSON().options.filter(o=>o.type===1);
     if (options?.length) topic.fields.push({name:`/${group}`,value:options.map(o=>`\`${o.name}\``).join("  ·  ")});
